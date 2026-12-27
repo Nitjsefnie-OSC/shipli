@@ -1,6 +1,8 @@
 # Shipli
 
-A small, self-hosted platform like Vercel or Netlify. You run it on your own Proxmox servers, invite your friends, they connect a GitHub repo, add their own domain, and a few minutes later their site is live with HTTPS.
+**A self-hosted Vercel that brings its own Kubernetes cluster, with failover if you want it.**
+
+One command on your Proxmox server sets up the cluster and the platform, on one VM or on three. Then you invite your friends, they connect a GitHub repo, add their own domain, and a few minutes later their site is live with HTTPS. Nobody has to write YAML or know `kubectl`.
 
 The interface comes in English and German. It follows your browser language, and a link at the bottom of every page switches it.
 
@@ -9,6 +11,33 @@ The interface comes in English and German. It follows your browser language, and
 | ![Project list with live addresses and build status](docs/projects.png) | ![Project page with domains and the latest build log](docs/project.png) |
 
 *Screenshots with demo data.*
+
+## Kubernetes and high availability built in
+
+Many self-hosted platforms run on Docker or Docker Swarm, with the dashboard on one server. Shipli is built on Kubernetes (k3s) from the start and installs it for you. With three VMs on three Proxmox hosts, any one of them can fail:
+
+| Part | With three VMs |
+|---|---|
+| Kubernetes API | three servers with embedded etcd, one shared IP (kube-vip) |
+| Traffic from outside | Traefik on every node, the ingress IP moves to a healthy one |
+| Shipli itself | two pods, its Postgres has a standby with automatic failover (CloudNativePG) |
+| Image registry | two zot instances that sync with each other |
+| Volumes | three copies (Longhorn) |
+| Apps in cluster mode | two pods on different nodes, their Postgres has a standby too |
+
+We test this before releases by switching off the VM that runs the primary database. In the runs of December 2026 an app in cluster mode was disrupted for up to 47 seconds and the interface for up to 105 seconds, then everything recovered without anyone stepping in. An app with a single pod restarts on another node, which takes a minute or two.
+
+How that compares, according to the docs of each project (December 2026):
+
+| | Runs on | When the main server fails |
+|---|---|---|
+| **Shipli** (three VMs) | Kubernetes, included | another VM takes over, interface and databases included |
+| [Coolify](https://coolify.io/docs/get-started/introduction) | Docker | running apps on other servers keep running, dashboard and automation are gone |
+| [Dokploy](https://docs.dokploy.com/docs/core/applications/high-availability) | Docker Swarm | not covered: traffic stops until the manager is back |
+
+There are other platforms for Kubernetes, such as [Kubero](https://www.kubero.dev/docs/) and [Canine](https://github.com/CanineHQ/canine). They fit better if you already have a cluster: Shipli always creates its own.
+
+What this does not cover: one VM has no failover (it can [grow to three](#after-the-install) later), three VMs on the same Proxmox host fail together with it, and your router and internet connection stay single. Backups are a [separate step](#backups).
 
 ## What it does
 
