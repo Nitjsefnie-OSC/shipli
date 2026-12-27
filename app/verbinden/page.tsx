@@ -2,6 +2,12 @@ import { requireUser } from '../session.ts';
 import { Connect } from '../connect.tsx';
 import { PageHead } from '../page-head.tsx';
 import { getT } from '../i18n.ts';
+import type { Metadata } from 'next';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t('Mit Claude/Codex verbinden') };
+}
 
 export default async function Verbinden() {
   const t = await getT();

@@ -65,6 +65,7 @@ export const EN: Record<string, string> = {
   'fehlgeschlagen': 'failed',
 
   // Nutzung und Monitoring
+  'Monitoring': 'Monitoring',
   'Wie viel brauchen deine Apps?': 'How much do your apps use?',
   'CPU (garantiert, kurz bis 4×)': 'CPU (guaranteed, short bursts up to 4×)',
   'Speicher (Images und /tmp)': 'Storage (images and /tmp)',
@@ -112,6 +113,7 @@ export const EN: Record<string, string> = {
   'Passwort (mindestens 10 Zeichen)': 'Password (at least 10 characters)',
   'Link per Mail schicken': 'Email me a link',
   'Schon ein Konto?': 'Already have an account?',
+  'Einladung': 'Invitation',
   'Einladung ungültig': 'Invalid invite',
   'Der Link ist abgelaufen oder wurde schon benutzt.': 'The link has expired or has already been used.',
   'Willkommen,': 'Welcome,',
@@ -169,6 +171,7 @@ export const EN: Record<string, string> = {
   'Gleich wie der Befehl oben; SHIPLI_TOKEN muss trotzdem gesetzt sein.': 'Same as the command above; SHIPLI_TOKEN still has to be set.',
 
   // Admin
+  'Admin': 'Admin',
   '{0} User, {1} Projekte': '{0} users, {1} projects',
   'Registrierung': 'Sign-up',
   'Wer darf ein Konto anlegen?': 'Who may create an account?',

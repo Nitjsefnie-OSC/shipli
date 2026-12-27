@@ -5,6 +5,12 @@ import { appUrl } from '../../api/github/state.ts';
 import { GithubIcon } from '../../github-icon.tsx';
 import { AutoSubmit } from './auto-submit.tsx';
 import { getT } from '../../i18n.ts';
+import type { Metadata } from 'next';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t('Weiter zu GitHub …') };
+}
 
 export default async function CreateGithubApp({ searchParams }: { searchParams: Promise<{ state?: string }> }) {
   const t = await getT();

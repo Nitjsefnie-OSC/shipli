@@ -9,6 +9,12 @@ import { Submit } from '../submit.tsx';
 import { UsageBar, cores, gb } from '../usage-bar.tsx';
 import { InviteForm } from './invite-form.tsx';
 import { getT } from '../i18n.ts';
+import type { Metadata } from 'next';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t('Admin') };
+}
 
 export default async function Admin({ searchParams }: { searchParams: Promise<{ error?: string; in?: string; saved?: string; warn?: string; user?: string }> }) {
   const t = await getT();

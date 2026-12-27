@@ -7,6 +7,12 @@ import { ErrorBox } from '../error-box.tsx';
 import { PageHead } from '../page-head.tsx';
 import { Submit } from '../submit.tsx';
 import { getT } from '../i18n.ts';
+import type { Metadata } from 'next';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t('Konto') };
+}
 
 export default async function Konto({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
   const t = await getT();

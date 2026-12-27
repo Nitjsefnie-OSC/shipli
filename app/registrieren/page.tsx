@@ -4,6 +4,12 @@ import { ErrorBox } from '../error-box.tsx';
 import { AuthCard } from '../auth-card.tsx';
 import { Submit } from '../submit.tsx';
 import { getT } from '../i18n.ts';
+import type { Metadata } from 'next';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t('Registrieren') };
+}
 
 export default async function Registrieren({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string }> }) {
   const t = await getT();

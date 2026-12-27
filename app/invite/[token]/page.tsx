@@ -4,6 +4,12 @@ import { ErrorBox } from '../../error-box.tsx';
 import { AuthCard } from '../../auth-card.tsx';
 import { Submit } from '../../submit.tsx';
 import { getT } from '../../i18n.ts';
+import type { Metadata } from 'next';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t('Einladung') };
+}
 
 export default async function Invite(props: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string }> }) {
   const t = await getT();

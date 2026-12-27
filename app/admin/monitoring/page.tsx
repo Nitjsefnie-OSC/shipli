@@ -4,6 +4,12 @@ import { requireUser } from '../../session.ts';
 import { PageHead } from '../../page-head.tsx';
 import { MetricsView } from '../../monitoring/charts.tsx';
 import { getT } from '../../i18n.ts';
+import type { Metadata } from 'next';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t('Monitoring') };
+}
 
 export default async function Monitoring() {
   const t = await getT();
