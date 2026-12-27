@@ -2,7 +2,7 @@
 
 import { useT } from './lang.tsx';
 
-export default function ErrorPage({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function ErrorPage({ retry }: { error: Error & { digest?: string }; retry: () => void }) {
   const t = useT();
 
   return (
@@ -11,7 +11,7 @@ export default function ErrorPage({ reset }: { error: Error & { digest?: string 
         <h1 className="font-display text-3xl leading-none font-extrabold">{t('Etwas ist schiefgelaufen')}</h1>
         <p className="mt-3 text-sm text-muted">{t('Die Seite konnte gerade nicht geladen werden. Bitte versuche es nochmals.')}</p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          <button type="button" className="btn-primary" onClick={() => reset()}>
+          <button type="button" className="btn-primary" onClick={() => retry()}>
             {t('Erneut versuchen')}
           </button>
           <a className="btn" href="/">{t('Zur Übersicht')}</a>
