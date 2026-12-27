@@ -284,6 +284,13 @@ export const EN: Record<string, string> = {
   'wartet auf DNS': 'waiting for DNS',
   'HTTPS aktiv': 'HTTPS active',
   'wird ausgestellt': 'being issued',
+  'Von aussen': 'From outside',
+  'antwortet': 'answers',
+  'wird geprüft': 'checking',
+  'keine Antwort': 'no answer',
+  'wartet auf Zertifikat': 'waiting for the certificate',
+  'Dein Browser bekommt über HTTPS keine Antwort, obwohl DNS und Zertifikat stimmen. Meist leitet die Firewall oder der Proxy vor Shipli Port 443 nicht weiter, das behebt der Betreiber. Bist du im selben Netz wie der Server, prüfe es übers Handynetz.':
+    'Your browser gets no answer over HTTPS although DNS and certificate are fine. Usually the firewall or the proxy in front of Shipli does not forward port 443, which the operator has to fix. If you are on the same network as the server, check over mobile data.',
   'Domain nicht gefunden': 'Domain not found',
   '"{0}" ist keine gültige Domain (z. B. meinefirma.ch, ohne https:// und ohne Pfad)': '"{0}" is not a valid domain (e.g. example.com, without https:// and without a path)',
   'Domains unter {0} gehen nicht: sie gehören zur Infrastruktur hinter Shipli. Nimm eine eigene Domain wie meinefirma.ch, bis dahin läuft die App unter ihrer Shipli-Adresse.':

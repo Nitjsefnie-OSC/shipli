@@ -18,14 +18,32 @@ function Lamp({ label, light }: { label: string; light: Light }) {
   );
 }
 
+// no-cors: die Antwort ist nicht lesbar, aber ohne Verbindung oder mit falschem Zertifikat schlägt fetch fehl
+const reachable = (url: string) =>
+  fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000) })
+    .then(() => true, () => false);
+
+const REACH: Record<Light['state'], Light> = {
+  ok: { state: 'ok', text: 'antwortet' },
+  warten: { state: 'warten', text: 'wird geprüft' },
+  falsch: { state: 'falsch', text: 'keine Antwort' },
+};
+const reachLight = (d: DomainState, fails?: number): Light =>
+  d.dns.state !== 'ok' || d.cert.state !== 'ok' ? { state: 'warten', text: 'wartet auf Zertifikat' }
+    // erst der zweite Fehlschlag zählt: Traefik lädt ein neues Zertifikat erst nach ein paar Sekunden
+    : REACH[fails === 0 ? 'ok' : fails === undefined || fails < 2 ? 'warten' : 'falsch'];
+
 export function Domains({ projectId, deployed }: { projectId: number; deployed: boolean }) {
   const t = useT();
   const [domains, setDomains] = useState<DomainState[] | null>(null);
   const [failed, setFailed] = useState(false);
+  // Fehlschläge in Folge pro Domain, 0: erreichbar
+  const [fails, setFails] = useState<Record<number, number>>({});
 
   useEffect(() => {
     let stop = false;
     let timer: ReturnType<typeof setTimeout>;
+    const count: Record<number, number> = {};
     const poll = async () => {
       try {
         const res = await fetch(`/api/projects/${projectId}/domains`, { cache: 'no-store' });
@@ -34,8 +52,13 @@ export function Domains({ projectId, deployed }: { projectId: number; deployed: 
         if (stop) return;
         setDomains(next);
         setFailed(false);
+        await Promise.all(next.filter((d) => d.dns.state === 'ok' && d.cert.state === 'ok' && count[d.id] !== 0).map(async (d) => {
+          count[d.id] = (await reachable(d.reach)) ? 0 : (count[d.id] ?? 0) + 1;
+          if (!stop) setFails({ ...count });
+        }));
+        if (stop) return;
         // alle grün: nicht weiter fragen
-        if (next.every((d) => d.dns.state === 'ok' && d.cert.state === 'ok')) return;
+        if (next.every((d) => reachLight(d, count[d.id]).state === 'ok')) return;
       } catch {
         if (!stop) setFailed(true);
       }
@@ -79,7 +102,11 @@ export function Domains({ projectId, deployed }: { projectId: number; deployed: 
             <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
               <Lamp label="DNS" light={d.dns} />
               <Lamp label="Zertifikat" light={d.cert} />
+              <Lamp label="Von aussen" light={reachLight(d, fails[d.id])} />
             </div>
+            {reachLight(d, fails[d.id]).state === 'falsch' && (
+              <p className="mt-2 text-sm text-muted">{t('Dein Browser bekommt über HTTPS keine Antwort, obwohl DNS und Zertifikat stimmen. Meist leitet die Firewall oder der Proxy vor Shipli Port 443 nicht weiter, das behebt der Betreiber. Bist du im selben Netz wie der Server, prüfe es übers Handynetz.')}</p>
+            )}
             {d.dns.state !== 'ok' && (
               <p className="mt-2 text-sm text-muted">{t('Beim DNS-Anbieter eintragen:')} <code className="chip">{d.record.type} {d.name} → {d.record.value}</code>
                 {d.status === 'dns' && <> {t('und')} <code className="chip break-all">TXT {d.txt.name} → {d.txt.value}</code></>}</p>

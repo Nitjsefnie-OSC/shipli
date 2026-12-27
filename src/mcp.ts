@@ -243,7 +243,7 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
     return { domains: await domainsOf(user, project_id), note: 'Add the DNS records (A or CNAME and the TXT proof), then call get_domain_status. The certificate follows by itself once both are correct.' };
   });
 
-  tool('get_domain_status', 'DNS and certificate status of every domain. Creates the certificate once DNS and the TXT proof are correct.', {
+  tool('get_domain_status', 'DNS and certificate status of every domain. Creates the certificate once DNS and the TXT proof are correct. Does not test whether port 443 is reachable from the internet: open https://<domain> yourself for that.', {
     project_id: projectId,
   }, async ({ project_id }) => ({ domains: await domainsOf(user, project_id) }));
 

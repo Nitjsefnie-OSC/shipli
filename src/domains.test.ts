@@ -133,6 +133,21 @@ test('Manifeste mit Google-Datei: Route vor der App auf 443 und 80, Service ohne
   assert.ok(!without.includes('google'));
 });
 
+test('Prüfpfad: Traefik antwortet selbst auf 443, vor App und Weiterleitung', () => {
+  for (const redirect of [undefined, 'example.ch']) {
+    const objs = domainManifests('nino', 'blog', { id: 8, name: 'www.example.ch' }, redirect) as unknown as Record<string, any>[];
+    const [https, http] = objs.filter((o) => o.kind === 'IngressRoute').map((o) => o.spec.routes);
+    const [app, check] = https;
+    assert.equal(check.match, 'Host(`www.example.ch`) && Path(`/.well-known/shipli`)');
+    assert.deepEqual(check.services, [{ kind: 'TraefikService', name: 'ping@internal' }]);
+    assert.equal(check.middlewares, undefined);
+    assert.ok(check.priority === undefined && app.priority === undefined && check.match.length > app.match.length, 'längere Regel gewinnt');
+    assert.equal(http.length, 1, 'Port 80 leitet nur weiter');
+    // sonst legt checkDomains die Routen bei jeder Abfrage neu an
+    assert.ok(objs.find((o) => o.kind === 'Certificate')!.metadata.labels['shipli/routes']);
+  }
+});
+
 const db = { skip: !process.env.DATABASE_URL && 'DATABASE_URL fehlt' };
 const suffix = randomBytes(3).toString('hex');
 after(async () => {

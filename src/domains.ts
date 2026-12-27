@@ -151,6 +151,11 @@ const objName = (project: string, d: Pick<Domain, 'id'>) => `${project}-d${d.id}
 // doppelter Bindestrich: kein Projekt kann so heissen (validateName), also kein Zusammenstoss mit dessen Service
 const GOOGLE = 'shipli--google';
 export type Google = { file: string; ip: string };
+// app/projects/[id]/domains.tsx ruft den Pfad aus dem Browser auf: der Server selbst käme nie von aussen, kube-proxy fängt die
+// öffentliche IP im Cluster ab. Traefik antwortet selbst, damit weder App noch Weiterleitung das Ergebnis verfälschen
+const REACH_PATH = '/.well-known/shipli';
+// erhöhen, wenn sich die Routen ändern: checkDomains legt ältere dann neu an
+const ROUTES = { 'shipli/routes': '2' };
 
 /** Service ohne Selector auf die ClusterIP von Shipli: Traefik darf keine Services in shipli-system nennen (allowCrossNamespace aus). */
 function googleManifests(user: string, ip: string): KubernetesObject[] {
@@ -181,6 +186,7 @@ export function domainManifests(user: string, project: string, d: Pick<Domain, '
   const middleware = redirectTo ? `${name}-weiter` : 'nach-https';
   // ohne priority gewinnt die längere Regel, also vor der App und der Weiterleitung, auch auf Nebendomains
   const googleRoute = google ? [{ match: `${host} && Path(\`/${google.file}\`)`, kind: 'Rule', services: [{ name: GOOGLE, port: 80 }], middlewares: [{ name: GOOGLE }] }] : [];
+  const checkRoute = { match: `${host} && Path(\`${REACH_PATH}\`)`, kind: 'Rule', services: [{ kind: 'TraefikService', name: 'ping@internal' }] };
   return [
     ...(google ? googleManifests(user, google.ip) : []),
     { apiVersion: 'traefik.io/v1alpha1', kind: 'Middleware', metadata: { name: 'nach-https', namespace, labels: labels(user) }, spec: { redirectScheme: { scheme: 'https', permanent: true } } },
@@ -193,7 +199,7 @@ export function domainManifests(user: string, project: string, d: Pick<Domain, '
     {
       apiVersion: 'cert-manager.io/v1',
       kind: 'Certificate',
-      metadata: { ...meta, name },
+      metadata: { ...meta, name, labels: { ...meta.labels, ...ROUTES } },
       spec: { secretName: `${name}-tls`, dnsNames: [d.name], issuerRef: { kind: 'ClusterIssuer', name: issuer() } },
     },
     {
@@ -202,7 +208,7 @@ export function domainManifests(user: string, project: string, d: Pick<Domain, '
       metadata: { ...meta, name },
       spec: {
         entryPoints: ['websecure'],
-        routes: [...googleRoute, { match: host, kind: 'Rule', services: service, ...(redirectTo && { middlewares: [{ name: middleware }] }) }],
+        routes: [...googleRoute, { match: host, kind: 'Rule', services: service, ...(redirectTo && { middlewares: [{ name: middleware }] }) }, checkRoute],
         tls: { secretName: `${name}-tls` },
       },
     },
@@ -272,6 +278,7 @@ async function certLight(user: string, project: string, d: Domain): Promise<Ligh
   if (d.status === 'dns') return { state: 'warten', text: 'wartet auf DNS' };
   try {
     const cert = await kube().objects.read({ apiVersion: 'cert-manager.io/v1', kind: 'Certificate', metadata: { name: objName(project, d), namespace: namespaceOf(user) } });
+    if (cert.metadata?.labels?.['shipli/routes'] !== ROUTES['shipli/routes']) return MISSING;
     const ready = ((cert as { status?: { conditions?: CertCondition[] } }).status?.conditions ?? []).find((c) => c.type === 'Ready');
     if (ready?.status === 'True') return { state: 'ok', text: 'HTTPS aktiv' };
     if (ready?.message && !/issuing|in progress|does not exist/i.test(ready.message)) return { state: 'falsch', text: ready.message };
@@ -371,7 +378,8 @@ export async function hasGoogleFile(host: string, file: string): Promise<boolean
   return !!hit;
 }
 
-export type DomainState = Domain & { dns: Light; cert: Light; record: { type: 'A' | 'CNAME'; value: string }; txt: { name: string; value: string } };
+/** reach: Adresse, mit der der Browser prüft, ob die Domain von aussen antwortet. */
+export type DomainState = Domain & { dns: Light; cert: Light; reach: string; record: { type: 'A' | 'CNAME'; value: string }; txt: { name: string; value: string } };
 
 /** Für den Assistenten: DNS prüfen, bei grünem DNS Zertifikat und Routen anlegen, Stand zurückgeben. */
 export async function checkDomains(user: User, projectId: number): Promise<DomainState[] | undefined> {
@@ -390,7 +398,7 @@ export async function checkDomains(user: User, projectId: number): Promise<Domai
   }
   const certs = () => Promise.all(domains.map((d) => certLight(user.name, project.name, d)));
   let cert = await certs();
-  // Status "cert" ohne Zertifikat im Cluster (abgebrochener Sync, gelöschtes Objekt): neu anlegen
+  // Status "cert" ohne Zertifikat im Cluster (abgebrochener Sync, gelöschtes Objekt) oder mit alten Routen: neu anlegen
   if (cert.includes(MISSING)) {
     await syncDomains(user.name, project, domains);
     cert = await certs();
@@ -403,6 +411,7 @@ export async function checkDomains(user: User, projectId: number): Promise<Domai
       ...d,
       dns: dns.get(d.id)!,
       cert: cert[i],
+      reach: `https://${d.name}${REACH_PATH}`,
       record: apex ? { type: 'CNAME' as const, value: apex } : { type: 'A' as const, value: publicIp() },
       txt: { name: `_shipli.${apex ?? d.name}`, value: token },
     };
