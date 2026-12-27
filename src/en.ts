@@ -243,6 +243,7 @@ export const EN: Record<string, string> = {
   'Letzte 200 Zeilen des laufenden Containers.': 'Last 200 lines of the running container.',
   'Noch keine Ausgabe.': 'No output yet.',
   'Kein laufender Container gefunden.': 'No running container found.',
+  'Verbindung zum Build-Log unterbrochen.': 'Connection to the build log lost.',
   'Warte auf den Build …': 'Waiting for the build …',
   'Zeilen ausgeblendet, alles unter „Debug“.': 'lines hidden, see “Debug” for everything.',
   '{0} löschen': 'Delete {0}',
