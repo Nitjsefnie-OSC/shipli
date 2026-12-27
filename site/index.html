@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shipli: a self-hosted Vercel with its own Kubernetes cluster</title>
+<meta name="description" content="Open-source PaaS for Proxmox. One command sets up a Kubernetes cluster and the platform, on one VM or on three with failover. Your friends deploy with a git push.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#242933" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#e5e9f0" media="(prefers-color-scheme: light)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Shipli">
+<meta property="og:title" content="Shipli: a self-hosted Vercel with its own Kubernetes cluster">
+<meta property="og:description" content="One command on Proxmox, one VM or three. Failover if you want it. Open source, Apache-2.0.">
+<!-- absolute, crawlers ignore relative ones; a new address also goes into sitemap.xml -->
+<meta property="og:url" content="https://lueli11.github.io/shipli/">
+<meta property="og:image" content="https://lueli11.github.io/shipli/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Shipli logo next to the project list of the Shipli interface">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://lueli11.github.io/shipli/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap nav">
+  <a class="brand" href="#top" aria-label="Shipli, top of page">
+    <img src="icon.svg" alt="" width="36" height="36">
+    <span>Shipli</span>
+  </a>
+  <nav aria-label="Sections">
+    <a class="navchip" style="--c:var(--t-project)" href="#failover">Failover</a>
+    <a class="navchip" style="--c:var(--t-usage)" href="#compare">Compare</a>
+    <a class="navchip" style="--c:var(--t-monitor)" href="#features">Features</a>
+    <a class="navchip" style="--c:var(--warn)" href="#limits">Limits</a>
+  </nav>
+  <a class="btn" href="https://github.com/lueli11/shipli">GitHub</a>
+</header>
+
+<main id="main">
+
+<section class="hero wrap" id="top" aria-labelledby="h-hero">
+  <div class="herotile">
+    <p class="label rise">Open source · Apache-2.0 · for Proxmox</p>
+    <h1 id="h-hero" class="rise" style="--i:1">A self-hosted Vercel that brings its own Kubernetes cluster.</h1>
+    <p class="lede rise" style="--i:2">With failover if you want it. One command on your Proxmox server sets up the cluster and the platform, on one VM or on three.</p>
+    <div class="cmd rise" style="--i:3">
+      <p class="label" id="cmd-label-1">Run as root in the shell of a Proxmox host</p>
+      <div class="cmdrow">
+        <pre tabindex="0" aria-labelledby="cmd-label-1"><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/lueli11/shipli/main/install/proxmox.sh)"</code></pre>
+        <button class="btn-primary" type="button" data-copy>Copy command</button>
+      </div>
+    </div>
+    <p class="heroactions rise" style="--i:4">
+      <a class="btn" href="https://github.com/lueli11/shipli">Read the code on GitHub</a>
+      <a class="inklink" href="#failover">See what happens when a server dies</a>
+    </p>
+  </div>
+</section>
+
+<section class="wrap" id="interface" aria-labelledby="h-ui">
+  <div class="head">
+    <h2 id="h-ui">The interface your friends use</h2>
+    <p>They connect a GitHub repo, add their own domain, and a few minutes later their site is live with HTTPS. Nobody has to write YAML or know <code>kubectl</code>. English and German. Screenshots with demo data.</p>
+  </div>
+  <div class="shots">
+    <figure class="shot">
+      <img src="img/projects.webp" width="1600" height="1072" loading="lazy" alt="Shipli project list: four demo projects with their live addresses and status, three running and one failed">
+    </figure>
+    <figure class="shot">
+      <img src="img/project.webp" width="1600" height="1072" loading="lazy" alt="Shipli project page: primary domain, Shipli address, Deploy now and Stop buttons, and the log of the latest build">
+    </figure>
+  </div>
+</section>
+
+<section class="wrap" id="failover" aria-labelledby="h-ha">
+  <div class="head">
+    <h2 id="h-ha">What happens when a server dies</h2>
+    <p>With three VMs on three Proxmox hosts, any one of them can fail. Switch one off and watch where things go.</p>
+  </div>
+
+  <div class="ha">
+    <div class="nodes" id="nodes">
+      <article class="node card" data-node="0" aria-labelledby="n0">
+        <header>
+          <h3 id="n0"><span class="dot"></span>VM 1</h3>
+          <button class="btn btn-sm" type="button" aria-pressed="false" hidden>Switch off VM 1</button>
+        </header>
+        <ul class="slots" aria-label="Running on VM 1">
+          <li class="pill" data-id="ingress" data-kind="ip" data-order="1">Ingress IP</li>
+          <li class="pill" data-id="db1" data-kind="db" data-order="3">Postgres primary</li>
+          <li class="pill" data-id="app1" data-kind="app" data-order="4">App pod 1 of 2</li>
+        </ul>
+        <p class="base">etcd · Traefik · volume copy</p>
+      </article>
+      <article class="node card" data-node="1" aria-labelledby="n1">
+        <header>
+          <h3 id="n1"><span class="dot"></span>VM 2</h3>
+          <button class="btn btn-sm" type="button" aria-pressed="false" hidden>Switch off VM 2</button>
+        </header>
+        <ul class="slots" aria-label="Running on VM 2">
+          <li class="pill" data-id="api" data-kind="api" data-order="2">Kubernetes API IP</li>
+          <li class="pill" data-id="db2" data-kind="db" data-order="3">Postgres standby</li>
+        </ul>
+        <p class="base">etcd · Traefik · volume copy</p>
+      </article>
+      <article class="node card" data-node="2" aria-labelledby="n2">
+        <header>
+          <h3 id="n2"><span class="dot"></span>VM 3</h3>
+          <button class="btn btn-sm" type="button" aria-pressed="false" hidden>Switch off VM 3</button>
+        </header>
+        <ul class="slots" aria-label="Running on VM 3">
+          <li class="pill" data-id="app2" data-kind="app" data-order="4">App pod 2 of 2</li>
+          <li class="pill" data-id="solo" data-kind="solo" data-order="5">Single-pod app</li>
+        </ul>
+        <p class="base">etcd · Traefik · volume copy</p>
+      </article>
+    </div>
+
+    <div class="halog card">
+      <p class="label">What the cluster does</p>
+      <div id="halog" role="status" aria-live="polite">
+        <p class="logtitle">All three VMs are up.</p>
+        <ul>
+          <li>Traefik runs on every node. One shared IP takes the traffic from outside.</li>
+          <li>Three Kubernetes servers with embedded etcd share one API IP (kube-vip).</li>
+          <li>Postgres has a primary and a standby (CloudNativePG).</li>
+          <li>Volumes are kept in three copies (Longhorn).</li>
+        </ul>
+      </div>
+      <p class="fine">Simplified illustration. Real placement is decided by Kubernetes, and switching a VM back on does not move things back like it does here.</p>
+    </div>
+  </div>
+
+  <div class="measured">
+    <div class="card fig">
+      <p class="num">up to 47 s</p>
+      <p>disruption of an app in cluster mode</p>
+    </div>
+    <div class="card fig">
+      <p class="num">up to 105 s</p>
+      <p>disruption of the interface</p>
+    </div>
+    <p class="context">Measured in the test runs of December 2026. Before releases we switch off the VM that runs the primary database. Then everything recovered without anyone stepping in. An app with a single pod restarts on another node, which takes a minute or two.</p>
+  </div>
+</section>
+
+<section class="wrap" id="compare" aria-labelledby="h-cmp">
+  <div class="head">
+    <h2 id="h-cmp">Kubernetes inside, not Docker or Swarm</h2>
+    <p>Many self-hosted platforms run on Docker or Docker Swarm, with the dashboard on one server. Shipli is built on Kubernetes (k3s) from the start and installs it for you. The comparison follows the docs of each project, December 2026.</p>
+  </div>
+  <div class="card tablecard">
+    <table>
+      <thead>
+        <tr><th scope="col">Platform</th><th scope="col">Runs on</th><th scope="col">When the main server fails</th></tr>
+      </thead>
+      <tbody>
+        <tr class="own">
+          <th scope="row">Shipli <span class="chip">three VMs</span></th>
+          <td data-label="Runs on">Kubernetes, included</td>
+          <td data-label="When the main server fails">Another VM takes over, interface and databases included.</td>
+        </tr>
+        <tr>
+          <th scope="row"><a class="link" href="https://coolify.io/docs/get-started/introduction">Coolify</a></th>
+          <td data-label="Runs on">Docker</td>
+          <td data-label="When the main server fails">Running apps on other servers keep running. Dashboard and automation are gone.</td>
+        </tr>
+        <tr>
+          <th scope="row"><a class="link" href="https://docs.dokploy.com/docs/core/applications/high-availability">Dokploy</a></th>
+          <td data-label="Runs on">Docker Swarm</td>
+          <td data-label="When the main server fails">Not covered: traffic stops until the manager is back.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="aside">There are other platforms for Kubernetes, such as <a class="link" href="https://www.kubero.dev/docs/">Kubero</a> and <a class="link" href="https://github.com/CanineHQ/canine">Canine</a>. They fit better if you already have a cluster: Shipli always creates its own.</p>
+</section>
+
+<section class="wrap" id="features" aria-labelledby="h-feat">
+  <div class="head">
+    <h2 id="h-feat">What your friends get</h2>
+    <p>Sign-up is invite-only. You invite them, they work in their own isolated namespace.</p>
+  </div>
+  <ul class="features">
+    <li class="card" style="--c:var(--t-projects)">
+      <h3>Push to deploy</h3>
+      <p>Connect a GitHub repo, private ones too. Every push deploys. No Dockerfile needed (Railpack), or bring your own.</p>
+    </li>
+    <li class="card" style="--c:var(--t-project)">
+      <h3>Own domain with HTTPS</h3>
+      <p>Shipli shows the DNS records, checks them and gets the certificate itself. Also behind the Cloudflare proxy.</p>
+    </li>
+    <li class="card" style="--c:var(--t-usage)">
+      <h3>Postgres per project</h3>
+      <p>One click. The connection URL becomes an environment variable. Shipli never shows or stores the password.</p>
+    </li>
+    <li class="card" style="--c:var(--t-monitor)">
+      <h3>Single or cluster mode</h3>
+      <p>One pod, or two pods on different nodes. Cluster mode survives a node outage and redeploys without downtime.</p>
+    </li>
+    <li class="card" style="--c:var(--warn)">
+      <h3>Limits per user</h3>
+      <p>You set CPU, RAM, storage and project limits. Monitoring for the admin, a usage page for each user.</p>
+    </li>
+    <li class="card" style="--c:var(--ok)">
+      <h3>MCP server</h3>
+      <p>Claude Code or Codex can create projects and databases, deploy and read logs with a user's token.</p>
+    </li>
+  </ul>
+</section>
+
+<section class="wrap" id="isolation" aria-labelledby="h-iso">
+  <div class="split">
+    <div class="head">
+      <h2 id="h-iso">Other people's code, kept apart</h2>
+      <p>Shipli runs code you did not write on your servers. These are the boundaries it sets, and a script checks them from inside a user's namespace.</p>
+      <p><a class="link" href="https://github.com/lueli11/shipli/blob/main/SECURITY.md">Read the security policy</a></p>
+    </div>
+    <ul class="card rows facts">
+      <li><strong>Apps</strong> run in one namespace per user with Pod Security <code>restricted</code>, a ResourceQuota and a NetworkPolicy. They cannot reach other users, the nodes, the Kubernetes API or private networks.</li>
+      <li><strong>Builds</strong> run as Kubernetes jobs with rootless BuildKit. Each user has a registry account that can only write its own path.</li>
+      <li><strong>Shipli itself</strong> may only write into user namespaces and the build namespace, enforced by a ValidatingAdmissionPolicy. It cannot read any secret.</li>
+      <li><strong>Secrets</strong> in etcd are encrypted on new clusters. Environment variables and GitHub keys are encrypted in the Shipli database.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="wrap" id="limits" aria-labelledby="h-lim">
+  <div class="head">
+    <h2 id="h-lim">Requirements and honest limits</h2>
+  </div>
+  <div class="two">
+    <div class="card listcard" style="--c:var(--ok)">
+      <h3>You need</h3>
+      <ul>
+        <li>Proxmox VE 8 or newer</li>
+        <li>4 cores, 8 GB RAM and 60 GB disk per VM</li>
+        <li>A fast SSD. etcd waits for every single write.</li>
+        <li>One free static IP per VM, plus two more in the same network: one for the Kubernetes API, one for ingress</li>
+        <li>A public IPv4 address</li>
+        <li>Better a VLAN of its own for the VMs</li>
+      </ul>
+    </div>
+    <div class="card listcard" style="--c:var(--bad)">
+      <h3>What it does not do</h3>
+      <ul>
+        <li>One VM has no failover. It can grow to three later.</li>
+        <li>Three VMs on the same Proxmox host fail together with it.</li>
+        <li>Your router and internet connection stay single.</li>
+        <li>Shipli always creates its own cluster. It does not install into one you already have.</li>
+        <li>Postgres only. No other databases.</li>
+        <li>No preview deployments, billing, CDN or teams.</li>
+        <li>Backups are off until you give Shipli an S3 bucket.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="wrap" id="install" aria-labelledby="h-inst">
+  <div class="herotile closing">
+    <h2 id="h-inst">Install Shipli on your Proxmox host</h2>
+    <ol class="steps">
+      <li>It asks a few questions and creates one VM or three from the Ubuntu 24.04 cloud image.</li>
+      <li>It installs k3s with embedded etcd, kube-vip, Longhorn, cert-manager and zot.</li>
+      <li>It deploys Shipli and prints the URL and the admin's initial password.</li>
+    </ol>
+    <div class="cmd">
+      <p class="label" id="cmd-label-2">Run as root in the shell of a Proxmox host</p>
+      <div class="cmdrow">
+        <pre tabindex="0" aria-labelledby="cmd-label-2"><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/lueli11/shipli/main/install/proxmox.sh)"</code></pre>
+        <button class="btn-primary" type="button" data-copy>Copy command</button>
+      </div>
+    </div>
+    <p class="heroactions">
+      <a class="btn" href="https://github.com/lueli11/shipli#install-on-proxmox">Read the install guide</a>
+      <span>Every step is idempotent. If the installer stops, run it again.</span>
+    </p>
+  </div>
+</section>
+
+</main>
+
+<footer class="wrap foot">
+  <p class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>Shipli</span></p>
+  <p class="name">English <em>ship</em> plus the Swiss German <em>-li</em>, as in Müesli. Pronounced "Ship-lee".</p>
+  <ul>
+    <li><a class="link" href="https://github.com/lueli11/shipli">GitHub</a></li>
+    <li><a class="link" href="https://github.com/lueli11/shipli/blob/main/LICENSE">Licence: Apache-2.0</a></li>
+    <li><a class="link" href="https://github.com/lueli11/shipli/blob/main/SECURITY.md">Security policy</a></li>
+    <li><a class="link" href="fonts/OFL-Bricolage-Grotesque.txt">Font licences (OFL)</a></li>
+  </ul>
+</footer>
+
+<script src="script.js" defer></script>
+</body>
+</html>
