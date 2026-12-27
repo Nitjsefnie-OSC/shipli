@@ -25,7 +25,7 @@ Many self-hosted platforms run on Docker or Docker Swarm, with the dashboard on 
 | Volumes | three copies (Longhorn) |
 | Apps in cluster mode | two pods on different nodes, their Postgres has a standby too |
 
-We test this before releases by switching off the VM that runs the primary database. In the runs of December 2026 an app in cluster mode was disrupted for up to 47 seconds and the interface for up to 105 seconds, then everything recovered without anyone stepping in. An app with a single pod restarts on another node, which takes a minute or two.
+We test this before releases by switching off the VM that runs the primary database. In the runs of December 2026 an app in cluster mode was disrupted for up to 53 seconds and the interface for up to 127 seconds, then everything recovered without anyone stepping in. An app with a single pod restarts on another node, which takes a minute or two.
 
 How that compares, according to the docs of each project (December 2026):
 
