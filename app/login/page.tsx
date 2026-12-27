@@ -14,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Login({ searchParams }: { searchParams: Promise<{ error?: string; deleted?: string }> }) {
   const t = await getT();
   const { error, deleted } = await searchParams;
-  const canRegister = (await getRegistration()) !== 'invite';
+  const mode = await getRegistration();
   return (
     <AuthCard subtitle={t('Push. Build. Läuft.')}>
       {deleted && <p className="notice-ok" role="status">{t('Dein Konto ist gelöscht.')}</p>}
@@ -24,7 +24,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
         <ErrorBox error={error} />
         <Submit className="btn-primary w-full" busy={t('Melde an …')}>{t('Anmelden')}</Submit>
       </form>
-      {canRegister && <a className="btn w-full" href="/registrieren">{t('Registrieren')}</a>}
+      {mode !== 'invite' && <a className="btn w-full" href="/registrieren">{mode === 'request' ? t('Einladung anfragen') : t('Registrieren')}</a>}
     </AuthCard>
   );
 }

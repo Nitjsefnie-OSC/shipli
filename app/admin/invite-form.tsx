@@ -2,10 +2,10 @@
 
 import { useActionState } from 'react';
 import { createInviteAction, type InviteState } from '../actions.ts';
-import { CopyButton } from '../copy-button.tsx';
 import { ErrorBox } from '../error-box.tsx';
 import { Submit } from '../submit.tsx';
 import { useT } from '../lang.tsx';
+import { InviteLink } from './invite-link.tsx';
 
 export function InviteForm() {
   const t = useT();
@@ -22,15 +22,7 @@ export function InviteForm() {
         <Submit className="btn-primary" busy={t('Wird erzeugt …')}>{t('Link erzeugen')}</Submit>
       </form>
       <ErrorBox error={state.error} />
-      {state.link && (
-        <div className="grid gap-2">
-          <p className="notice-ok" role="status">{t('Link 7 Tage gültig und nur einmal einlösbar. Schick ihn der Person selbst, Shipli verschickt keine Mails.')}</p>
-          <div className="flex flex-wrap items-center gap-3">
-            <code className="log min-w-0 flex-1 py-2">{state.link}</code>
-            <CopyButton text={state.link} />
-          </div>
-        </div>
-      )}
+      {state.link && <InviteLink link={state.link} />}
     </section>
   );
 }

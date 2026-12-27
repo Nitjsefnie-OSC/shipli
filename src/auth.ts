@@ -147,12 +147,17 @@ export async function changePassword(user: User, current: string, next: string, 
 }
 
 /** Gibt die E-Mail normalisiert zurück. */
-async function checkNewUser(email: string, name: string): Promise<string> {
+function validateNewUser(email: string, name: string): string {
   email = email.trim().toLowerCase();
   if (email.length > MAX_EMAIL || !EMAIL.test(email)) throw new Error(`E-Mail "${email.slice(0, MAX_EMAIL)}" ist ungültig`);
   validateName('User', name);
   // Repos eines Users heissen in zot "<user>/…", und shipli/** ist Shipli selbst vorbehalten
   if (name === 'shipli') throw new Error('Der Name "shipli" ist reserviert');
+  return email;
+}
+
+async function checkNewUser(email: string, name: string): Promise<string> {
+  email = validateNewUser(email, name);
   const [taken] = await sql`SELECT 1 FROM users WHERE email = ${email} OR name = ${name}
     UNION ALL SELECT 1 FROM deleted_names WHERE name = ${name}`;
   if (taken) throw new Error('E-Mail oder Name ist schon vergeben');
@@ -208,14 +213,17 @@ export async function acceptInvite(token: string, password: string): Promise<str
 
 // --- Registrierung ohne Einladung --------------------------------------------
 
-/** invite: nur per Einladung, email: Link per Mail (eine Einladung an sich selbst), open: Konto sofort. */
-export const REGISTRATION = ['invite', 'email', 'open'] as const;
+/** invite: nur per Einladung, request: Einladung anfragen, der Admin gibt frei, email: Link per Mail (eine Einladung an sich selbst), open: Konto sofort. */
+export const REGISTRATION = ['invite', 'request', 'email', 'open'] as const;
 export type Registration = (typeof REGISTRATION)[number];
 const MAX_REGISTRATIONS = 5;
+const MAX_REQUESTS = 100;
+const MAX_MESSAGE = 500;
 
 export async function getRegistration(): Promise<Registration> {
   const [row] = await sql<{ value: Registration }[]>`SELECT value FROM settings WHERE key = 'registration'`;
-  return row?.value ?? 'invite';
+  // unbekannter Wert (z. B. nach einem Rollback) heisst zu, nicht offen
+  return row && REGISTRATION.includes(row.value) ? row.value : 'invite';
 }
 
 export async function setRegistration(mode: string, mailReady: boolean): Promise<void> {
@@ -226,14 +234,14 @@ export async function setRegistration(mode: string, mailReady: boolean): Promise
 }
 
 /**
- * Gibt bei "open" die Session zurück, bei "email" den Einladungstoken für die Mail.
+ * Gibt bei "open" die Session zurück, bei "email" den Einladungstoken für die Mail, bei "request" nur, ob die Anfrage neu ist.
  * Jeder Versuch zählt pro IP, damit niemand massenhaft Konten anlegt oder Mails an fremde Adressen auslöst.
  */
 export async function register(
-  input: { email: string; name: string; password: string },
+  input: { email: string; name: string; password: string; message?: string; lang?: string },
   ip?: string,
   now = Date.now(),
-): Promise<{ session: string } | { invite: string; email: string }> {
+): Promise<{ session: string } | { invite: string; email: string } | { requested: boolean }> {
   const mode = await getRegistration();
   if (mode === 'invite') throw new Error('Shipli läuft nur auf Einladung');
   if (ip && !(await countAttempt([[`reg:${throttled(ip)}`, MAX_REGISTRATIONS]], now))) {
@@ -244,11 +252,50 @@ export async function register(
     const email = input.email.trim().toLowerCase();
     return { invite: await createInvite(email, name), email };
   }
+  if (mode === 'request') return { requested: await requestInvite(input.email, name, input.message ?? '', input.lang ?? 'en') };
   if (input.password.length < MIN_PASSWORD) throw new Error(`Passwort braucht mindestens ${MIN_PASSWORD} Zeichen`);
   const email = await checkNewUser(input.email, name);
   const [user] = await sql<{ id: number }[]>`
     INSERT INTO users (email, name, password_hash) VALUES (${email}, ${name}, ${await hashPassword(input.password)}) RETURNING id`;
   return { session: await createSession(user.id) };
+}
+
+/** false: von dieser E-Mail liegt schon eine Anfrage vor, sie bleibt unverändert. */
+async function requestInvite(email: string, name: string, message: string, lang: string): Promise<boolean> {
+  email = validateNewUser(email, name);
+  message = message.trim();
+  if (message.length > MAX_MESSAGE) throw new Error(`Nachricht darf höchstens ${MAX_MESSAGE} Zeichen haben`);
+  // Namen stehen in den Adressen der Apps, sind also öffentlich. Dass eine E-Mail ein Konto hat, erfährt nur der Admin
+  const [taken] = await sql`SELECT 1 FROM users WHERE name = ${name} UNION ALL SELECT 1 FROM deleted_names WHERE name = ${name}`;
+  if (taken) throw new Error(`Der Name "${name}" ist schon vergeben`);
+  const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM invite_requests`;
+  if (n >= MAX_REQUESTS) throw new Error('Zurzeit sind zu viele Anfragen offen, versuch es später nochmals');
+  const rows = await sql`INSERT INTO invite_requests (email, name, message, lang) VALUES (${email}, ${name}, ${message}, ${lang}) ON CONFLICT (email) DO NOTHING`;
+  return rows.count === 1;
+}
+
+export type InviteRequest = { id: number; email: string; name: string; message: string; lang: string; created_at: Date };
+
+export async function listInviteRequests(): Promise<InviteRequest[]> {
+  return sql<InviteRequest[]>`SELECT * FROM invite_requests ORDER BY created_at`;
+}
+
+/** Macht aus der Anfrage eine Einladung. Scheitert das (Name inzwischen vergeben), bleibt die Anfrage stehen. */
+export async function approveInviteRequest(id: number): Promise<InviteRequest & { token: string }> {
+  return sql.begin(async (tx) => {
+    const [request] = await tx<InviteRequest[]>`DELETE FROM invite_requests WHERE id = ${id} RETURNING *`;
+    if (!request) throw new Error('Anfrage nicht mehr da, vermutlich schon erledigt');
+    return { ...request, token: await createInvite(request.email, request.name) };
+  });
+}
+
+export async function rejectInviteRequest(id: number): Promise<void> {
+  await sql`DELETE FROM invite_requests WHERE id = ${id}`;
+}
+
+/** Wer von neuen Anfragen erfährt. */
+export async function adminEmails(): Promise<string[]> {
+  return (await sql<{ email: string }[]>`SELECT email FROM users WHERE is_admin AND suspended_at IS NULL`).map((u) => u.email);
 }
 
 // --- API-Tokens für MCP -----------------------------------------------------

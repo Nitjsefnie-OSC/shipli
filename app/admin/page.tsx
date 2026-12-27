@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { getRegistration, listUsers } from '../../src/auth.ts';
+import { getRegistration, listInviteRequests, listUsers } from '../../src/auth.ts';
 import { mailReady } from '../../src/mail.ts';
 import { folders, usage } from '../../src/metrics.ts';
 import { deleteUserAction, setLimitsAction, setRegistrationAction, suspendUserAction } from '../actions.ts';
@@ -8,6 +8,7 @@ import { PageHead } from '../page-head.tsx';
 import { Submit } from '../submit.tsx';
 import { UsageBar, cores, gb } from '../usage-bar.tsx';
 import { InviteForm } from './invite-form.tsx';
+import { InviteRequestRow } from './invite-request.tsx';
 import { getT } from '../i18n.ts';
 import type { Metadata } from 'next';
 
@@ -22,7 +23,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
   // 404 statt 403: Nicht-Admins sollen nicht erfahren, dass es die Seite gibt
   if (!user.is_admin) notFound();
   const q = await searchParams;
-  const [users, all, registration, volumes] = await Promise.all([listUsers(), usage(), getRegistration(), folders()]);
+  const [users, all, registration, volumes, requests] = await Promise.all([listUsers(), usage(), getRegistration(), folders(), listInviteRequests()]);
   const byId = new Map(all.map((u) => [u.user_id, u]));
   const total = users.reduce((n, u) => n + u.projects, 0);
   return (
@@ -36,6 +37,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
           <label className="field min-w-64 flex-1"><span>{t('Wer darf ein Konto anlegen?')}</span>
             <select name="mode" defaultValue={registration}>
               <option value="invite">{t('Nur mit Einladung')}</option>
+              <option value="request">{t('Einladung auf Anfrage, du gibst frei')}</option>
               <option value="email" disabled={!mailReady()}>{t('Alle, nach Bestätigung per E-Mail')}{mailReady() ? '' : t(' (SHIPLI_SMTP_URL fehlt)')}</option>
               <option value="open">{t('Alle, sofort ohne Bestätigung')}</option>
             </select>
@@ -45,6 +47,13 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
         <p className="text-sm text-muted">{t('Neue Konten bekommen die Standardgrenzen (1 Kern, 2 GB RAM, 3 Projekte) und dürfen sofort Code bauen und laufen lassen.')}</p>
         {q.in === 'registrierung' && q.error && <p className="notice-bad" role="alert">{t(q.error)}</p>}
         {q.saved === 'registrierung' && <p className="notice-ok" role="status">{t('Gespeichert.')}</p>}
+        {q.saved === 'abgelehnt' && <p className="notice-ok" role="status">{t('Anfrage gelöscht. Die Person bekommt keine Nachricht.')}</p>}
+        {(registration === 'request' || requests.length > 0) && <h3 className="label">{t('Offene Anfragen ({0})', requests.length)}</h3>}
+        {requests.length > 0 && (
+          <ul className="grid gap-3">
+            {requests.map((r) => <InviteRequestRow key={r.id} id={r.id} name={r.name} email={r.email} message={r.message} date={r.created_at.toLocaleDateString(t.locale)} />)}
+          </ul>
+        )}
       </section>
       <ul className="grid gap-3">
         {users.map((u, i) => {

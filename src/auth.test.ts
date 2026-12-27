@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { acceptInvite, changePassword, checkPassword, clientIp, createApiToken, createFirstAdmin, createInvite, getRegistration, hashPassword, inviteByToken, login, register, setRegistration, userByApiToken, userBySession, verifyPassword } from './auth.ts';
+import { acceptInvite, approveInviteRequest, changePassword, checkPassword, clientIp, createApiToken, createFirstAdmin, createInvite, getRegistration, hashPassword, inviteByToken, listInviteRequests, login, register, rejectInviteRequest, setRegistration, userByApiToken, userBySession, verifyPassword } from './auth.ts';
 import { concurrentBuilds, createProject, deploysAhead, failStaleDeploys, getDeployment, getProject, listProjects, startDeploy, startDeploysForPush, startPending } from './projects.ts';
 import { sql } from './db.ts';
 
@@ -12,6 +12,7 @@ after(async () => {
   await sql`DELETE FROM users WHERE name LIKE ${'t' + suffix + '%'}`;
   await sql`DELETE FROM invites WHERE name LIKE ${'t' + suffix + '%'}`;
   await sql`DELETE FROM deleted_names WHERE name LIKE ${'t' + suffix + '%'}`;
+  await sql`DELETE FROM invite_requests WHERE name LIKE ${'t' + suffix + '%'}`;
   await sql`DELETE FROM login_failures WHERE key LIKE ${'%t' + suffix + '%'} OR key LIKE 'ip:203.0.113.%'`;
   await sql.end();
 });
@@ -301,6 +302,46 @@ test('Registrierung folgt der Einstellung im Admin', db, async () => {
     await assert.rejects(register(input, '192.0.2.3'), /vergeben/);
     for (let i = 0; i < 2; i++) await register({ ...input, name: `${name}${i}`, email: `${name}${i}@example.com` }, '192.0.2.3').catch(() => {});
     await assert.rejects(register({ ...input, name: `${name}x`, email: `${name}x@example.com` }, '192.0.2.3'), /Zu viele/);
+  } finally {
+    await setRegistration(before, true);
+  }
+});
+
+test('Einladung anfragen: Konto erst nach der Freigabe', db, async () => {
+  await sql`DELETE FROM login_failures WHERE key LIKE 'reg:192.0.2.1_'`;
+  const before = await getRegistration();
+  const name = `t${suffix}-anfrage`;
+  const input = { email: `${name}@Example.com`, name, password: '' };
+  const find = async (n = name) => (await listInviteRequests()).find((r) => r.name === n);
+  try {
+    await setRegistration('request', false);
+    assert.deepEqual(await register({ ...input, message: ' hallo ' }, '192.0.2.10'), { requested: true });
+    const open = await find();
+    assert.equal(open?.message, 'hallo');
+    assert.equal((await sql`SELECT 1 FROM invites WHERE name = ${name}`).length, 0);
+
+    // dieselbe E-Mail nochmals ändert die erste Anfrage nicht
+    assert.deepEqual(await register({ ...input, name: `${name}-2` }, '192.0.2.10'), { requested: false });
+    assert.equal(await find(`${name}-2`), undefined);
+    await assert.rejects(register({ ...input, message: 'x'.repeat(501) }, '192.0.2.10'), /höchstens/);
+
+    const { token, email } = await approveInviteRequest(open!.id);
+    assert.equal(email, `${name}@example.com`);
+    await assert.rejects(approveInviteRequest(open!.id), /nicht mehr da/);
+    assert.equal((await userBySession(await acceptInvite(token, 'langes-passwort')))?.is_admin, false);
+
+    // vergebener Name wird gesagt, eine E-Mail mit Konto nicht; die Freigabe scheitert und lässt die Anfrage stehen
+    await assert.rejects(register(input, '192.0.2.11'), /vergeben/);
+    assert.deepEqual(await register({ ...input, name: `${name}-3` }, '192.0.2.11'), { requested: true });
+    const second = (await find(`${name}-3`))!;
+    await assert.rejects(approveInviteRequest(second.id), /vergeben/);
+    assert.ok(await find(`${name}-3`));
+    await rejectInviteRequest(second.id);
+    assert.equal(await find(`${name}-3`), undefined);
+
+    // ein Wert, den diese Version nicht kennt, darf nicht „offen“ bedeuten
+    await sql`UPDATE settings SET value = '"neu"' WHERE key = 'registration'`;
+    await assert.rejects(register(input, '192.0.2.12'), /Einladung/);
   } finally {
     await setRegistration(before, true);
   }
