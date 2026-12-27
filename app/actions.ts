@@ -4,8 +4,8 @@ import { after } from 'next/server';
 import { redirect } from 'next/navigation';
 import { cookies, headers } from 'next/headers';
 import { getT } from './i18n.ts';
-import { isLang } from '../src/i18n.ts';
-import { acceptInvite, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, revokeApiToken, setRegistration } from '../src/auth.ts';
+import { isLang, translator } from '../src/i18n.ts';
+import { acceptInvite, adminEmails, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, revokeApiToken, setRegistration } from '../src/auth.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
 import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, unsetEnv } from '../src/projects.ts';
@@ -17,6 +17,9 @@ import { notFound } from 'next/navigation';
 import { requireUser, sessionToken, setSessionCookie, takeSessionCookie } from './session.ts';
 
 const field = (form: FormData, name: string) => String(form.get(name) ?? '');
+const appUrl = () => process.env.SHIPLI_APP_URL ?? 'http://localhost:3000';
+const sendInvite = (to: string, token: string, t: ReturnType<typeof translator>) => sendMail(to, t('Dein Shipli-Konto'),
+  t('Hallo\n\nÖffne diesen Link und lege dein Passwort fest (7 Tage gültig):\n{0}\n\nHast du dich nicht registriert, ignoriere diese Mail.', `${appUrl()}/invite/${token}`));
 // section: Fehler erscheint beim Formular statt oben, value: Eingabe bleibt stehen
 const withError = (path: string, err: unknown, section?: string, value?: string): never => {
   // eigene Meldungen sind einfache Errors ohne code; was Postgres, Kubernetes oder der Mailserver sagen, geht niemanden an
@@ -65,18 +68,27 @@ export async function acceptInviteAction(form: FormData) {
 
 export async function registerAction(form: FormData) {
   let result: Awaited<ReturnType<typeof register>>;
+  const t = await getT();
+  const name = field(form, 'name');
   try {
     result = await register(
-      { email: field(form, 'email'), name: field(form, 'name'), password: field(form, 'password') },
+      { email: field(form, 'email'), name, password: field(form, 'password'), message: field(form, 'message'), lang: t.lang },
       clientIp(await headers()),
     );
-    if ('invite' in result) {
-      const link = `${process.env.SHIPLI_APP_URL ?? 'http://localhost:3000'}/invite/${result.invite}`;
-      const t = await getT();
-      await sendMail(result.email, t('Dein Shipli-Konto'), t('Hallo\n\nÖffne diesen Link und lege dein Passwort fest (7 Tage gültig):\n{0}\n\nHast du dich nicht registriert, ignoriere diese Mail.', link));
-    }
+    if ('invite' in result) await sendInvite(result.email, result.invite, t);
   } catch (err) {
     return withError('/registrieren', err);
+  }
+  if ('requested' in result) {
+    // ohne den Text der Anfrage: was Fremde schreiben, soll nicht als Mail von Shipli daherkommen
+    if (result.requested && mailReady()) {
+      after(async () => {
+        for (const to of await adminEmails()) {
+          await sendMail(to, t('Neue Anfrage für eine Einladung'), t('Jemand möchte ein Konto auf deinem Shipli. Freigeben oder ablehnen:\n{0}', `${appUrl()}/admin#registrierung`)).catch(console.error);
+        }
+      });
+    }
+    redirect('/registrieren?sent=1');
   }
   if ('invite' in result) redirect('/registrieren?sent=1');
   await setSessionCookie(result.session);
@@ -371,7 +383,7 @@ export async function createTokenAction(_prev: TokenState, form: FormData): Prom
   }
 }
 
-export type InviteState = { link?: string; error?: string };
+export type InviteState = { link?: string; error?: string; sent?: boolean };
 
 /** Wie beim Token ohne Redirect: der Einladungslink soll nicht in Verlauf oder Logs landen. */
 export async function createInviteAction(_prev: InviteState, form: FormData): Promise<InviteState> {
@@ -379,10 +391,38 @@ export async function createInviteAction(_prev: InviteState, form: FormData): Pr
   if (!admin.is_admin) notFound();
   try {
     const token = await createInvite(field(form, 'email'), field(form, 'name').trim(), form.get('admin') === 'on');
-    return { link: `${process.env.SHIPLI_APP_URL ?? 'http://localhost:3000'}/invite/${token}` };
+    return { link: `${appUrl()}/invite/${token}` };
   } catch (err) {
     return { error: (err as Error).message };
   }
+}
+
+/** Mit Mailserver geht der Link direkt an die Person; ohne, oder wenn die Mail scheitert, bekommt ihn der Admin. */
+export async function approveRequestAction(_prev: InviteState, form: FormData): Promise<InviteState> {
+  const admin = await requireUser();
+  if (!admin.is_admin) notFound();
+  let request: Awaited<ReturnType<typeof approveInviteRequest>>;
+  try {
+    request = await approveInviteRequest(Number(field(form, 'requestId')));
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+  const link = `${appUrl()}/invite/${request.token}`;
+  if (!mailReady()) return { link };
+  try {
+    await sendInvite(request.email, request.token, translator(isLang(request.lang) ? request.lang : 'en'));
+    return { sent: true };
+  } catch (err) {
+    console.error(err);
+    return { link, error: 'Die Mail ging nicht raus, schick den Link selbst.' };
+  }
+}
+
+export async function rejectRequestAction(form: FormData) {
+  const admin = await requireUser();
+  if (!admin.is_admin) notFound();
+  await rejectInviteRequest(Number(field(form, 'requestId')));
+  redirect('/admin?saved=abgelehnt#registrierung');
 }
 
 export async function revokeTokenAction(form: FormData) {

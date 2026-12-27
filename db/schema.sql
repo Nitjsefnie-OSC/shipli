@@ -222,3 +222,13 @@ CREATE TABLE IF NOT EXISTS registry_uploads (
   bytes bigint NOT NULL
 );
 CREATE INDEX IF NOT EXISTS registry_uploads_user ON registry_uploads (user_id, at);
+
+-- Anfragen für eine Einladung. Eigene Tabelle statt invites: für offene Einladungen legt zot-sync schon Konten an
+CREATE TABLE IF NOT EXISTS invite_requests (
+  id serial PRIMARY KEY,
+  email text NOT NULL UNIQUE,
+  name text NOT NULL,
+  message text NOT NULL,
+  lang text NOT NULL,          -- Sprache der Mail bei der Freigabe
+  created_at timestamptz NOT NULL DEFAULT now()
+);

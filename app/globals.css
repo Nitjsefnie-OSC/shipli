@@ -350,6 +350,7 @@ a:hover > .coin,
   color: var(--ink-muted);
 }
 .field input,
+.field textarea,
 .field select {
   background: var(--field);
   border: 2px solid var(--line);
@@ -362,6 +363,7 @@ a:hover > .coin,
   transition: box-shadow 0.25s var(--spring), transform 0.25s var(--spring);
 }
 .field input:focus-visible,
+.field textarea:focus-visible,
 .field select:focus-visible {
   outline: none;
   box-shadow: 3px 3px 0 var(--focus);
