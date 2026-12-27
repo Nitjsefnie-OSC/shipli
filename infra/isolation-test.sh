@@ -116,6 +116,10 @@ out=$(kubectl -n "$ns" logs isolation-test)
 echo "$out"
 grep -q '^FEHLER' <<<"$out" && fail=1
 
+echo "== Oberfläche"
+code=$(curl -sk -o /dev/null -w '%{http_code}' -m 10 --connect-to "::$SHIPLI_INGRESS_IP:443" -H "Host: $SHIPLI_HOST" https://fremd.example/login || true)
+if [ "$code" = 421 ]; then echo "ok  abgelehnt  Oberfläche mit fremdem TLS-Namen"; else echo "FEHLER  $code statt 421  Oberfläche mit fremdem TLS-Namen"; fail=1; fi
+
 echo "== Admission und Rechte"
 muss_scheitern() {
   local what=$1 out; shift

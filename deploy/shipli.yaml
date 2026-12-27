@@ -428,7 +428,16 @@ spec:
     - match: Host(`${SHIPLI_HOST}`)
       kind: Rule
       services: [{ name: shipli, port: 80 }]
-  tls: { secretName: shipli-tls }
+  tls: { secretName: shipli-tls, options: { name: shipli } }
+---
+# Bewusst leer: allein weil die Oberfläche eigene Optionen hat, lehnt Traefik Anfragen mit 421 ab, deren TLS-Name (SNI)
+# nicht zum Host passt. Sonst käme man mit der Domain eines Users als SNI an einem Proxy vorbei, der nach SNI filtert
+apiVersion: traefik.io/v1alpha1
+kind: TLSOption
+metadata:
+  name: shipli
+  namespace: shipli-system
+spec: {}
 ---
 # Port 80: alles nach https, ausser der ACME-Challenge (deren Router von cert-manager ist länger und gewinnt)
 apiVersion: traefik.io/v1alpha1
