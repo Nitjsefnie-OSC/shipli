@@ -72,9 +72,10 @@ fi
 # paar Sekunden (davor 503), darum bis 60 s warten
 for _ in $(seq 1 12); do
   ui=$(curl -sk -o /dev/null -w '%{http_code}' -m 10 --resolve "$SHIPLI_HOST:443:$SHIPLI_INGRESS_IP" "https://$SHIPLI_HOST/login" || true)
-  [ "$ui" = 200 ] && break; sleep 5
+  # auch zot ist über den NodePort erst einen Moment nach „ready“ erreichbar
+  zot=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://$first:30500/v2/" || true)
+  [ "$ui" = 200 ] && [ "$zot" = 401 ] && break; sleep 5
 done
-zot=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://$first:30500/v2/" || true)
 [ "$ui" = 200 ] && [ "$zot" = 401 ] || { echo "After the rollout: interface $ui (expected 200), zot without login $zot (expected 401)" >&2; exit 1; }
 # Variablen und GitHub-Schlüssel verschlüsseln, die noch im Klartext in der Datenbank stehen (vor Dezember 2026): erst
 # wenn der alte Pod ganz weg ist (zwei Replikas), er könnte sie nicht mehr lesen. Ältere Images kennen das Skript nicht
