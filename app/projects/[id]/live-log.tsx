@@ -11,7 +11,9 @@ import { startLiveLogPolling, type LiveLogState } from '../../../src/live-log-po
 
 export function LiveLog({ id, initial }: { id: number; initial: LiveLogState }) {
   const t = useT();
-  const [state, setState] = useState(initial);
+  const [polled, setPolled] = useState(initial);
+  // ist der Build laut Server fertig, gilt dessen Stand: dann fragt niemand mehr nach, und polled kann veraltet sein
+  const state = initial.status === 'building' ? polled : initial;
   const [connectionLost, setConnectionLost] = useState(false);
   const [debug, setDebug] = useState(false);
   const pre = useRef<HTMLPreElement>(null);
@@ -22,7 +24,7 @@ export function LiveLog({ id, initial }: { id: number; initial: LiveLogState }) 
     return startLiveLogPolling(
       (signal) => fetch(`/api/deployments/${id}`, { cache: 'no-store', signal }),
       (next) => {
-        setState(next);
+        setPolled(next);
         if (next.status !== 'building') router.refresh();
       },
       setConnectionLost,
@@ -44,7 +46,7 @@ export function LiveLog({ id, initial }: { id: number; initial: LiveLogState }) 
         {state.url && <a className="link text-sm" href={state.url} target="_blank" rel="noopener">{state.url}</a>}
         <label className="pick ml-auto"><input type="checkbox" checked={debug} onChange={(e) => setDebug(e.target.checked)} /> Debug</label>
       </div>
-      {connectionLost && <p role="status" className="mt-2 text-xs text-muted">{t('Verbindung zum Build-Log unterbrochen.')}</p>}
+      {connectionLost && state.status === 'building' && <p role="status" className="mt-2 text-xs text-muted">{t('Verbindung zum Build-Log unterbrochen.')}</p>}
       <pre className="log" ref={pre} aria-live="polite">{shown || t('Warte auf den Build …')}</pre>
       {!debug && hidden > 0 && <p className="mt-2 text-xs text-muted">{hidden} {t('Zeilen ausgeblendet, alles unter „Debug“.')}</p>}
     </>
