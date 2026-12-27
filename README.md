@@ -12,6 +12,8 @@ The interface comes in English and German. It follows your browser language, and
 
 *Screenshots with demo data.*
 
+Want to look around before you install? [Request an invite](https://shipli.jonasleuenberger.com/registrieren) on the author's own instance. Requests are approved by hand. It is a homelab: good for trying Shipli, without any uptime promise, and accounts can be removed again.
+
 ## Kubernetes and high availability built in
 
 Many self-hosted platforms run on Docker or Docker Swarm, with the dashboard on one server. Shipli is built on Kubernetes (k3s) from the start and installs it for you. With three VMs on three Proxmox hosts, any one of them can fail:
