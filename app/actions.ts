@@ -14,6 +14,7 @@ import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
 import { usage } from '../src/metrics.ts';
 import { notFound } from 'next/navigation';
+import { errorText } from './error-text.ts';
 import { requireUser, sessionToken, setSessionCookie, takeSessionCookie } from './session.ts';
 
 const field = (form: FormData, name: string) => String(form.get(name) ?? '');
@@ -22,10 +23,7 @@ const sendInvite = (to: string, token: string, t: ReturnType<typeof translator>)
   t('Hallo\n\nÖffne diesen Link und lege dein Passwort fest (7 Tage gültig):\n{0}\n\nHast du dich nicht registriert, ignoriere diese Mail.', `${appUrl()}/invite/${token}`));
 // section: Fehler erscheint beim Formular statt oben, value: Eingabe bleibt stehen
 const withError = (path: string, err: unknown, section?: string, value?: string): never => {
-  // eigene Meldungen sind einfache Errors ohne code; was Postgres, Kubernetes oder der Mailserver sagen, geht niemanden an
-  const own = err instanceof Error && err.constructor === Error && !('code' in err);
-  if (!own) console.error(err);
-  const q = new URLSearchParams({ error: own ? err.message : 'Das hat nicht geklappt. Versuch es nochmals oder frag den Admin.' });
+  const q = new URLSearchParams({ error: errorText(err) });
   if (section) q.set('in', section);
   if (value) q.set('value', value);
   return redirect(`${path}?${q}${section ? `#${section}` : ''}`);

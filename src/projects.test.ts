@@ -1,17 +1,19 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
-import { KubeConfig } from '@kubernetes/client-node';
+import { KubeConfig, type V1Job } from '@kubernetes/client-node';
 import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, setMails, setUserLang, unsubscribe, userByApiToken, userBySession, type User } from './auth.ts';
 import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { watchCrashes } from './alarm.ts';
 import { refreshPolicies } from './databases.ts';
+import { dumpDatabase } from './db-dump.ts';
 import { envHash, imageBytes, runtimeLog } from './deploy.ts';
 import { sql } from './db.ts';
 
@@ -47,6 +49,9 @@ const appLogs: string[] = [];
 // Namespaces, die es schon gibt, und jede NetworkPolicy, die ankam
 const namespaces = new Set<string>();
 const policies: { metadata: { name: string; namespace: string }; spec: { ingress: { from?: unknown }[] } }[] = [];
+// Job eines Datenbank-Downloads; dumpJob startet ihn, oder meldet 409, wenn schon einer läuft
+let dumpJob: ((job: V1Job) => number) | undefined;
+const dbStatus = { spec: { instances: 1 }, status: { phase: 'Cluster in healthy state', readyInstances: 1 } };
 
 async function cluster(req: IncomingMessage, res: ServerResponse) {
   const { pathname } = new URL(req.url!, 'http://x');
@@ -82,6 +87,12 @@ async function cluster(req: IncomingMessage, res: ServerResponse) {
   if (pathname.endsWith('/log')) return req.url!.includes('container=build') ? buildLog(res) : void res.end('geholt\n');
   if (req.method === 'GET' && namespaces.has(last)) return json({});
   if (last === 'kubernetes') return json({ endpoints: [{ addresses: ['10.0.0.11'] }], ports: [{ port: 6443 }] });
+  if (dumpJob && req.method === 'POST' && last === 'jobs') {
+    const code = dumpJob(JSON.parse(body));
+    return json(code === 201 ? { metadata: { name: 'd1', uid: 'dump-uid' } } : { kind: 'Status', code }, code);
+  }
+  if (dumpJob && req.url!.includes('controller-uid%3Ddump-uid')) return json({ items: [{ status: { podIP: '127.0.0.1' } }] });
+  if (dumpJob && req.method === 'GET' && pathname.includes('/clusters/')) return json(dbStatus);
   if (req.method === 'POST' && last === 'jobs') jobs++;
   if (req.method === 'POST') return json({ ...JSON.parse(body), metadata: { name: 'b1', uid: 'u1' } });
   if (last === 'pods') return json({ items: pathname.includes('shipli-builds') ? [{ metadata: { name: 'b1-pod' } }] : appPods });
@@ -391,6 +402,41 @@ test('Beim Start: bestehende Namespaces bekommen die heutigen Policies, mit Herk
     `shipli-u-${app.name}/shipli-default`, `shipli-u-${withDb.name}/shipli-db`, `shipli-u-${withDb.name}/shipli-default`,
   ].sort());
   assert.ok(policies.every((p) => p.spec.ingress.every((rule) => rule.from)), JSON.stringify(policies));
+});
+
+test('Datenbank-Download: nur für den Besitzer, einer aufs Mal, die Datei kommt aus dem Job', { skip: db.skip || (process.platform !== 'linux' && 'nur Linux') }, async () => {
+  const owner = await newUser('dump');
+  const other = await newUser('dumpx');
+  const id = await createProject(owner, 'dump', 'https://github.com/lueli11/webseite');
+  const { signal } = new AbortController();
+  const started: V1Job[] = [];
+  const bin = mkdtempSync(join(dir, 'bin-'));
+  writeFileSync(join(bin, 'pg_dump'), '#!/bin/sh\necho "$PGHOST"\n', { mode: 0o755 });
+  dumpJob = (job) => {
+    started.push(job);
+    const { command, env } = job.spec!.template.spec!.containers[0];
+    const child = spawn(command![0], command!.slice(1), { stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...Object.fromEntries(env!.map((e) => [e.name, e.value ?? ''])) } });
+    after(() => child.kill('SIGKILL'));
+    return 201;
+  };
+  try {
+    await assert.rejects(dumpDatabase(owner, id, signal), /keine Datenbank/);
+    await sql`INSERT INTO project_databases (project_id, size_mib) VALUES (${id}, 512)`;
+    await assert.rejects(dumpDatabase(other, id, signal), /Projekt nicht gefunden/);
+    assert.equal(started.length, 0);
+    const { file, body } = await dumpDatabase(owner, id, signal);
+    assert.match(file, /^dump-\d{4}-\d\d-\d\d\.sql\.gz$/);
+    assert.equal(await new Response(body).text(), 'dump-db-rw\n');
+    assert.equal(started[0].metadata!.namespace, `shipli-u-${owner.name}`);
+    dumpJob = () => 409;
+    await assert.rejects(dumpDatabase(owner, id, signal), /läuft schon ein Download/);
+    // 256 MiB passen nicht mehr: kein Job, dessen Pod nie käme
+    dumpJob = () => assert.fail('kein Job ohne Platz');
+    await sql`UPDATE users SET memory_limit = 128 WHERE id = ${owner.id}`;
+    await assert.rejects(dumpDatabase(owner, id, signal), /256 MiB RAM/);
+  } finally {
+    dumpJob = undefined;
+  }
 });
 
 test('Abgestürzte App: eine Mail am Tag, nach einem neuen Deploy wieder', db, async () => {
