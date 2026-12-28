@@ -11,7 +11,7 @@ import { acceptInvite, createApiToken, createInvite, createSession, login, reset
 import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { watchCrashes } from './alarm.ts';
-import { envHash, imageBytes } from './deploy.ts';
+import { envHash, imageBytes, runtimeLog } from './deploy.ts';
 import { sql } from './db.ts';
 
 // Deploy von Anfang bis Ende gegen eine nachgebaute Kubernetes-API auf localhost, ohne Cluster und ohne GitHub
@@ -42,6 +42,7 @@ const tags = new Map<string, string>();
 // Pods der App, und wie viele Abfragen lang der Controller die neue Vorlage noch nicht gesehen hat
 let appPods: unknown[] = [];
 let unobserved = 0;
+const appLogs: string[] = [];
 
 async function cluster(req: IncomingMessage, res: ServerResponse) {
   const { pathname } = new URL(req.url!, 'http://x');
@@ -67,6 +68,11 @@ async function cluster(req: IncomingMessage, res: ServerResponse) {
     return json({ resources: Object.entries(kinds).map(([kind, name]) => ({ kind, name, namespaced: kind !== 'Namespace' })) });
   }
   if (cloneFails && pathname.endsWith('/log') && !req.url!.includes('container=clone')) return json({ kind: 'Status', code: 400 }, 400);
+  if (pathname.endsWith('/log') && req.url!.includes('container=app')) {
+    const line = `${pathname.split('/').slice(4, -1).join('/')}${req.url!.includes('previous=true') ? ' davor' : ''}`;
+    appLogs.push(line);
+    return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end(line);
+  }
   if (pathname.endsWith('/log') && req.url!.includes('container=push')) return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end(gateLog);
   if (pathname.endsWith('/log')) return req.url!.includes('container=build') ? buildLog(res) : void res.end('geholt\n');
   if (req.method === 'POST' && last === 'jobs') jobs++;
@@ -325,6 +331,48 @@ test('Gescheiterter Deploy: genau eine Mail an den Besitzer, höchstens fünf in
   }
 });
 
+test('Laufzeit-Log: jeder Pod des Projekts, das Log von vor dem Neustart, nie ein fremder Pod', db, async () => {
+  const last = { terminated: { exitCode: 3, reason: 'Error', finishedAt: '2026-12-28T10:00:00Z' } };
+  const pod = (name: string, minute: number, status: object) => ({ metadata: { name, creationTimestamp: `2026-12-28T10:0${minute}:00Z` }, status: { containerStatuses: [{ name: 'app', restartCount: 0, ...status }] } });
+  const get = async (wanted?: string) => ({ asked: appLogs.splice(0) && await runtimeLog('nino', 'blog', wanted), urls: appLogs.splice(0) });
+  try {
+    assert.equal((await get()).asked, undefined);
+    appPods = [
+      pod('blog-alt', 1, { state: { running: {} }, lastState: last, restartCount: 2 }),
+      pod('blog-neu', 2, { state: { running: {} } }),
+    ];
+    const newest = (await get()).asked!;
+    assert.deepEqual(newest, {
+      pods: [{ name: 'blog-neu', state: 'läuft', restarts: 0 }, { name: 'blog-alt', state: 'läuft', restarts: 2 }],
+      pod: 'blog-neu', log: 'shipli-u-nino/pods/blog-neu', before: undefined,
+    });
+    const old = (await get('blog-alt')).asked!;
+    assert.deepEqual([old.log, old.before], ['shipli-u-nino/pods/blog-alt', { log: 'shipli-u-nino/pods/blog-alt davor', exitCode: 3, oom: false, at: new Date('2026-12-28T10:00:00Z') }]);
+
+    // der Name steht in der URL: was nicht zum Projekt gehört, kommt nie bei der API an
+    for (const evil of ['shop-1', '../../shipli-u-mia/pods/shop-1', 'blog-neu/../../../shipli-u-mia/pods/x', '']) {
+      const { asked, urls } = await get(evil);
+      assert.equal(asked!.pod, 'blog-neu');
+      assert.deepEqual(urls, ['shipli-u-nino/pods/blog-neu']);
+    }
+
+    // zwischen zwei Abstürzen gibt es nur das alte Log, und es steht nicht doppelt da
+    appPods = [pod('blog-neu', 2, { state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: last, restartCount: 5 })];
+    const loop = await get();
+    assert.deepEqual([loop.asked!.pods[0].state, loop.asked!.log, loop.urls], ['beendet', '', ['shipli-u-nino/pods/blog-neu davor']]);
+    // eben beendet, noch nicht neu gestartet: zählt als letzter Lauf, der davor ist dann oft schon weggeräumt
+    appPods = [pod('blog-neu', 2, { state: { terminated: { exitCode: 1, reason: 'OOMKilled' } }, lastState: last, restartCount: 1 })];
+    const ended = await get();
+    assert.deepEqual([ended.asked!.log, ended.asked!.before!.exitCode, ended.asked!.before!.oom, ended.urls], ['', 1, true, ['shipli-u-nino/pods/blog-neu']]);
+    // Image wird noch geholt
+    appPods = [pod('blog-neu', 2, { state: { waiting: { reason: 'ContainerCreating' } } })];
+    const starting = await get();
+    assert.deepEqual([starting.asked!.pods[0].state, starting.asked!.log, starting.urls], ['startet', '', []]);
+  } finally {
+    appPods = [];
+  }
+});
+
 test('Abgestürzte App: eine Mail am Tag, nach einem neuen Deploy wieder', db, async () => {
   const u = await newUser('crash');
   const id = await createProject(u, 'crash', 'https://github.com/lueli11/webseite');
@@ -352,7 +400,7 @@ test('Abgestürzte App: eine Mail am Tag, nach einem neuen Deploy wieder', db, a
     assert.match(first, new RegExp(`^To: ${u.email}\r$`, 'm'));
     assert.match(first, /^Subject: Shipli: crash keeps crashing\r$/m);
     assert.match(first, /more RAM than allowed/);
-    assert.ok(first.includes(`/projects/${id}?tab=logs`), first);
+    assert.ok(first.includes(`/projects/${id}?tab=logs&pod=crash-1`), first);
     assert.deepEqual(await round(), []);
     await sql`UPDATE projects SET crash_mailed_at = now() - interval '25 hours' WHERE id = ${id}`;
     assert.equal((await round()).length, 1);

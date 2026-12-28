@@ -793,14 +793,36 @@ export async function removeNamespace(user: string): Promise<void> {
   });
 }
 
-export async function runtimeLog(user: string, project: string, tailLines = 200): Promise<string> {
+export type AppPod = { name: string; state: 'läuft' | 'startet' | 'beendet'; restarts: number };
+/** log: der laufende Container, before: der letzte beendete Lauf im selben Pod (nach einem Absturz steht nur dort, warum). */
+export type RuntimeLog = { pods: AppPod[]; pod: string; log: string; before?: { log: string; exitCode: number; oom: boolean; at?: Date } };
+
+/** Ohne wanted der neuste Pod; undefined, wenn keiner da ist. */
+export async function runtimeLog(user: string, project: string, wanted?: string, tailLines = 200): Promise<RuntimeLog | undefined> {
   const kc = new KubeConfig();
   kc.loadFromDefault();
   const core = kc.makeApiClient(CoreV1Api);
   const namespace = namespaceOf(user);
   const pods = (await core.listNamespacedPod({ namespace, labelSelector: `shipli/project=${project}` })).items
-    .sort((a, b) => (b.metadata?.creationTimestamp?.getTime() ?? 0) - (a.metadata?.creationTimestamp?.getTime() ?? 0));
-  const pod = pods[0]?.metadata?.name;
-  if (!pod) return '';
-  return core.readNamespacedPodLog({ name: pod, namespace, container: 'app', tailLines });
+    .sort((a, b) => (b.metadata?.creationTimestamp?.getTime() ?? 0) - (a.metadata?.creationTimestamp?.getTime() ?? 0))
+    .map((p) => ({ name: p.metadata!.name!, app: p.status?.containerStatuses?.find((c) => c.name === 'app') }));
+  // wanted kommt aus der URL: nur Namen aus dieser Liste gehen weiter an die API
+  const pod = pods.find((p) => p.name === wanted) ?? pods[0];
+  if (!pod) return undefined;
+  // ein schon weggeräumtes Log meldet Kubernetes mit 200 und diesem Satz statt eines Fehlers
+  const read = async (previous: boolean) => (await core.readNamespacedPodLog({ name: pod.name, namespace, container: 'app', tailLines, previous }))
+    .replace(/^unable to retrieve container logs for \S+$/, '');
+  const { state, lastState } = pod.app ?? {};
+  const last = state?.terminated ?? lastState?.terminated;
+  return {
+    pods: pods.map(({ name, app }) => ({
+      name,
+      state: app?.state?.running ? 'läuft' : app?.state?.terminated || app?.lastState?.terminated ? 'beendet' : 'startet',
+      restarts: app?.restartCount ?? 0,
+    })),
+    pod: pod.name,
+    // wartet der Container auf den nächsten Start, gäbe die API hier nochmals das Log von before
+    log: state?.running ? await read(false) : '',
+    before: last && { log: await read(!state?.terminated).catch(() => ''), exitCode: last.exitCode, oom: last.reason === 'OOMKilled', at: last.finishedAt },
+  };
 }
