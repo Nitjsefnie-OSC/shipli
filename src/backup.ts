@@ -1,7 +1,7 @@
 import { BatchV1Api, type KubeConfig, type V1CronJob } from '@kubernetes/client-node';
 import { sql } from './db.ts';
 import { mailReady, sendMail } from './mail.ts';
-import { translator } from './i18n.ts';
+import { pickLang, translator, type T } from './i18n.ts';
 
 // Alarm für die Admins, wenn ein Backup ausbleibt. Gemessen wird der letzte Erfolg, nicht der Fehlschlag: so fällt auch
 // ein Backup auf, das gar nicht mehr startet, angehalten oder gelöscht ist. Longhorn legt für jeden RecurringJob einen
@@ -22,7 +22,7 @@ type Problem = { name: string; text: string };
 type State = { ranAt: string; readAt: string; problems: Problem[]; mailed: string[]; mailedAt?: string };
 
 export type ReadJob = (namespace: string, name: string) => Promise<V1CronJob | undefined>;
-export type Send = (subject: string, text: string) => Promise<boolean>;
+export type Send = (message: (t: T) => [subject: string, text: string]) => Promise<boolean>;
 
 /** Backups sind optional (SHIPLI_BACKUP_TARGET in shipli.env); ohne Ziel gibt es nichts zu prüfen. */
 const enabled = () => !!process.env.SHIPLI_BACKUP_TARGET;
@@ -59,7 +59,7 @@ export async function checkBackups(read: ReadJob, send: Send, now = Date.now()):
     ? problems.some((p) => !state.mailed.includes(p.name)) || now - Date.parse(state.mailedAt ?? '') > REMIND_MS
     : state.mailed.length > 0;
   // scheitert der Versand, bleibt die Meldung offen und die nächste Prüfung versucht es wieder
-  if (due && (await send(...message(problems)))) {
+  if (due && (await send((t) => message(problems, t)))) {
     state.mailed = problems.map((p) => p.name);
     state.mailedAt = state.ranAt;
   }
@@ -67,9 +67,7 @@ export async function checkBackups(read: ReadJob, send: Send, now = Date.now()):
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
 }
 
-// Englisch wie überall, wo Shipli die Sprache nicht kennt
-function message(problems: Problem[]): [subject: string, text: string] {
-  const t = translator('en');
+function message(problems: Problem[], t: T): [subject: string, text: string] {
   if (!problems.length) return [t('Shipli: Backups laufen wieder'), t('Alle Backups von Shipli waren wieder erfolgreich.')];
   return [
     t('Shipli: Backup ausgeblieben'),
@@ -78,10 +76,13 @@ function message(problems: Problem[]): [subject: string, text: string] {
 }
 
 /** An alle Admins; true, sobald einer die Mail bekommt, damit eine kaputte Adresse nicht alle zehn Minuten neu mailt. */
-async function mailAdmins(subject: string, text: string): Promise<boolean> {
+async function mailAdmins(message: Parameters<Send>[0]): Promise<boolean> {
   if (!mailReady()) return false;
-  const admins = await sql<{ email: string }[]>`SELECT email FROM users WHERE is_admin`;
-  const sent = await Promise.allSettled(admins.map((a) => sendMail(a.email, subject, `${text}\n\n${process.env.SHIPLI_APP_URL ?? ''}`.trim())));
+  const admins = await sql<{ email: string; lang: string }[]>`SELECT email, lang FROM users WHERE is_admin`;
+  const sent = await Promise.allSettled(admins.map((a) => {
+    const [subject, text] = message(translator(pickLang(a.lang, null)));
+    return sendMail(a.email, subject, `${text}\n\n${process.env.SHIPLI_APP_URL ?? ''}`.trim());
+  }));
   for (const r of sent) if (r.status === 'rejected') console.warn(`Backup-Alarm: Mail an einen Admin gescheitert: ${(r.reason as Error).message}`);
   return sent.some((r) => r.status === 'fulfilled');
 }

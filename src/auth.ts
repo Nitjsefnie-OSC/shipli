@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import type { TransactionSql } from 'postgres';
 import { sql } from './db.ts';
 import { validateName } from './deploy.ts';
+import type { Lang } from './i18n.ts';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 const sha256 = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -12,7 +13,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_EMAIL = 254; // längere gibt es nicht (RFC 5321), und EMAIL braucht auf langem Text quadratisch lang
 const MIN_PASSWORD = 10;
 
-export type User = { id: number; email: string; name: string; is_admin?: boolean };
+export type User = { id: number; email: string; name: string; is_admin?: boolean; lang?: string };
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
@@ -34,9 +35,14 @@ export async function createSession(userId: number): Promise<string> {
 
 export async function userBySession(token: string): Promise<User | undefined> {
   const [user] = await sql<User[]>`
-    SELECT u.id, u.email, u.name, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
+    SELECT u.id, u.email, u.name, u.is_admin, u.lang FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ${sha256(token)} AND s.expires_at > now() AND u.suspended_at IS NULL`;
   return user;
+}
+
+/** Sprache für Mails, die ohne sein Zutun kommen; seine Oberfläche richtet sich weiter nach Cookie und Browser. */
+export async function setUserLang(userId: number, lang: Lang): Promise<void> {
+  await sql`UPDATE users SET lang = ${lang} WHERE id = ${userId}`;
 }
 
 export async function deleteSession(token: string): Promise<void> {
@@ -355,8 +361,8 @@ export async function rejectInviteRequest(id: number): Promise<void> {
 }
 
 /** Wer von neuen Anfragen erfährt. */
-export async function adminEmails(): Promise<string[]> {
-  return (await sql<{ email: string }[]>`SELECT email FROM users WHERE is_admin AND suspended_at IS NULL`).map((u) => u.email);
+export async function adminContacts(): Promise<{ email: string; lang: string }[]> {
+  return sql<{ email: string; lang: string }[]>`SELECT email, lang FROM users WHERE is_admin AND suspended_at IS NULL`;
 }
 
 // --- API-Tokens für MCP -----------------------------------------------------

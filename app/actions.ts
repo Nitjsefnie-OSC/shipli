@@ -4,8 +4,8 @@ import { after } from 'next/server';
 import { redirect } from 'next/navigation';
 import { cookies, headers } from 'next/headers';
 import { getT } from './i18n.ts';
-import { isLang, translator } from '../src/i18n.ts';
-import { acceptInvite, adminEmails, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setRegistration } from '../src/auth.ts';
+import { isLang, pickLang, translator } from '../src/i18n.ts';
+import { acceptInvite, adminContacts, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setRegistration } from '../src/auth.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
 import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
@@ -109,8 +109,9 @@ export async function registerAction(form: FormData) {
     // ohne den Text der Anfrage: was Fremde schreiben, soll nicht als Mail von Shipli daherkommen
     if (result.requested && mailReady()) {
       after(async () => {
-        for (const to of await adminEmails()) {
-          await sendMail(to, t('Neue Anfrage für eine Einladung'), t('Jemand möchte ein Konto auf deinem Shipli. Freigeben oder ablehnen:\n{0}', `${appUrl()}/admin#registrierung`)).catch(console.error);
+        for (const { email, lang } of await adminContacts()) {
+          const t = translator(pickLang(lang, null));
+          await sendMail(email, t('Neue Anfrage für eine Einladung'), t('Jemand möchte ein Konto auf deinem Shipli. Freigeben oder ablehnen:\n{0}', `${appUrl()}/admin#registrierung`)).catch(console.error);
         }
       });
     }
