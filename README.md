@@ -90,7 +90,7 @@ The single-node setup can grow into the HA setup later.
 Port 80 and 443 have to reach the ingress IP.
 
 - **Alone on 80/443:** forward TCP 80 and 443 on your router to the ingress IP. This is the default.
-- **Behind an existing reverse proxy:** your proxy keeps its own domains and passes everything else through without terminating TLS (SNI passthrough). Shipli trusts the client IP only from the proxy IPs you enter. Examples: [Traefik](examples/traefik-sni-passthrough.yaml), [HAProxy](examples/haproxy-sni-passthrough.cfg).
+- **Behind an existing reverse proxy:** your proxy keeps its own domains and passes everything else through without terminating TLS (SNI passthrough). Shipli trusts the client IP only from the proxy IPs you enter. Examples: [Traefik](examples/traefik-sni-passthrough.yaml), [HAProxy](examples/haproxy-sni-passthrough.cfg), [nginx](examples/nginx-sni-passthrough.conf), [Caddy](examples/caddy-sni-passthrough.caddyfile).
 
 Then point an A record for the Shipli host to your public IP. The certificate follows by itself.
 

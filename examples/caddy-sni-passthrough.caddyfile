@@ -1,0 +1,64 @@
+# Mode "behind an existing reverse proxy" with Caddy (caddy-l4 plugin):
+# Caddy keeps serving its own domains, everything else passes through to Shipli
+# untouched (SNI passthrough), which gets its certificates itself.
+# Requires a Caddy build with the caddy-l4 plugin:
+#   xcaddy build --with github.com/mholt/caddy-l4
+# Adjust: 10.0.80.20 = SHIPLI_INGRESS_IP, example.com = your own domains,
+# shipli.example.com = SHIPLI_HOST.
+# In Shipli set SHIPLI_TRUSTED_IPS to the IP of this Caddy.
+
+# Global options: layer4 runs on 443; Caddy's own HTTPS moves to 8443.
+{
+    layer4 {
+        :443 {
+            # Shipli host: pass through to Shipli. Has to come before @own, whose regex matches it too
+            @shipli tls sni shipli.example.com
+            route @shipli {
+                proxy 10.0.80.20:443 {
+                    proxy_protocol v2
+                }
+            }
+
+            # Own domains: pass through to Caddy's own HTTPS server
+            @own tls sni_regexp ^(.+\.)?example\.com$
+            route @own {
+                proxy 127.0.0.1:8443
+            }
+
+            # Everything else: pass through to Shipli
+            route {
+                proxy 10.0.80.20:443 {
+                    proxy_protocol v2
+                }
+            }
+        }
+    }
+    https_port 8443
+}
+
+# Port 80: HTTP routing
+:80 {
+    # Shipli host
+    @shipli host shipli.example.com
+    handle @shipli {
+        reverse_proxy 10.0.80.20:80 {
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Own domains
+    @own host *.example.com example.com
+    handle @own {
+        # your existing backend here
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    # Everything else goes to Shipli
+    handle {
+        reverse_proxy 10.0.80.20:80 {
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+}
