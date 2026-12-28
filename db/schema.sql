@@ -232,3 +232,10 @@ CREATE TABLE IF NOT EXISTS invite_requests (
   lang text NOT NULL,          -- Sprache der Mail bei der Freigabe
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Links für ein neues Passwort (vom Admin oder per Mail); wie bei invites nur der Hash. Benutzt heisst gelöscht
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash text PRIMARY KEY,
+  user_id int NOT NULL REFERENCES users ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL
+);

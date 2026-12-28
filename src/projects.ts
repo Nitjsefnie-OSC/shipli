@@ -5,7 +5,7 @@ import { deploy, FAIL, STEP, imageBytes, removeApp, removeNamespace, scaleApp, h
 import { githubApp, installationToken } from './github.ts';
 import { envAt, seal, unseal } from './crypt.ts';
 import { deleteDomainObjects, listDomains } from './domains.ts';
-import { checkPassword, type User } from './auth.ts';
+import { checkPassword, createPasswordReset, type User } from './auth.ts';
 import { checkStorage, countLostUploads, getLimits, registryRoom } from './limits.ts';
 import { allocatedMib, getDatabase, refreshDbPolicy } from './databases.ts';
 
@@ -132,6 +132,14 @@ export async function setSuspended(admin: User, userId: number, suspended: boole
   if (failed.length) throw new Error(suspended
     ? `Das Konto ist gesperrt, aber diese Apps liessen sich nicht stoppen: ${failed.join(', ')}. Entsperre und sperre es nochmals.`
     : `Das Konto ist entsperrt, aber diese Apps liessen sich nicht starten: ${failed.join(', ')}. Sperre und entsperre es nochmals.`);
+}
+
+/** Link für ein neues Passwort, den der Admin selbst weitergibt; geht auch ohne Mailserver. */
+export async function resetUserPassword(admin: User, userId: number): Promise<string> {
+  const user = await sql.begin((tx) => otherUser(tx, admin, userId));
+  if (await isSuspended(user.id)) throw new Error('Das Konto ist gesperrt');
+  console.log(`Link für ein neues Passwort von ${user.name} erzeugt von ${admin.name}`);
+  return createPasswordReset(user.id);
 }
 
 /** Alles, was zum Konto gehört: Namespace im Cluster, dann die Zeilen in der Datenbank. check: nochmals vor dem Löschen. */

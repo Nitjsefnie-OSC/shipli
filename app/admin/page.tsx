@@ -9,6 +9,7 @@ import { Submit } from '../submit.tsx';
 import { UsageBar, cores, gb } from '../usage-bar.tsx';
 import { InviteForm } from './invite-form.tsx';
 import { InviteRequestRow } from './invite-request.tsx';
+import { ResetPassword } from './reset-password.tsx';
 import { getT } from '../i18n.ts';
 import type { Metadata } from 'next';
 
@@ -94,7 +95,8 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
               </form>
               {u.id !== user.id && (
                 <details className="border-t-2 border-line pt-3">
-                  <summary className="label cursor-pointer">{t('Konto sperren oder löschen')}</summary>
+                  <summary className="label cursor-pointer">{t('Passwort zurücksetzen, Konto sperren oder löschen')}</summary>
+                  {!u.suspended_at && <ResetPassword userId={u.id} />}
                   <form action={suspendUserAction} className="mt-3 flex flex-wrap items-center gap-3">
                     <input type="hidden" name="userId" value={u.id} />
                     <input type="hidden" name="suspend" value={u.suspended_at ? '0' : '1'} />

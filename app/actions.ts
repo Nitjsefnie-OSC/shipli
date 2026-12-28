@@ -5,10 +5,10 @@ import { redirect } from 'next/navigation';
 import { cookies, headers } from 'next/headers';
 import { getT } from './i18n.ts';
 import { isLang, translator } from '../src/i18n.ts';
-import { acceptInvite, adminEmails, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, revokeApiToken, setRegistration } from '../src/auth.ts';
+import { acceptInvite, adminEmails, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setRegistration } from '../src/auth.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
-import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, unsetEnv } from '../src/projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, unsetEnv } from '../src/projects.ts';
 import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGoogleVerification, setPrimaryDomain, withWww } from '../src/domains.ts';
 import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
@@ -61,6 +61,32 @@ export async function acceptInviteAction(form: FormData) {
     session = await acceptInvite(token, field(form, 'password'));
   } catch (err) {
     return withError(`/invite/${encodeURIComponent(token)}`, err);
+  }
+  await setSessionCookie(session);
+  redirect('/');
+}
+
+export async function forgotPasswordAction(form: FormData) {
+  const t = await getT();
+  try {
+    if (!mailReady()) throw new Error('Shipli kann keine Mails verschicken (SHIPLI_SMTP_URL fehlt)');
+    const run = await requestPasswordReset(field(form, 'email'), (to, token) => sendMail(to, t('Neues Passwort für Shipli'),
+      t('Hallo\n\nÖffne diesen Link und lege ein neues Passwort fest (1 Stunde gültig):\n{0}\n\nWolltest du das nicht, ignoriere diese Mail. Dein Passwort bleibt dann, wie es ist.', `${appUrl()}/passwort/${token}`)),
+      clientIp(await headers()));
+    after(() => run().catch(console.error));
+  } catch (err) {
+    return withError('/passwort', err);
+  }
+  redirect('/passwort?sent=1');
+}
+
+export async function resetPasswordAction(form: FormData) {
+  const token = field(form, 'token');
+  let session: string;
+  try {
+    session = await resetPassword(token, field(form, 'password'));
+  } catch (err) {
+    return withError(`/passwort/${encodeURIComponent(token)}`, err);
   }
   await setSessionCookie(session);
   redirect('/');
@@ -392,6 +418,17 @@ export async function createInviteAction(_prev: InviteState, form: FormData): Pr
   try {
     const token = await createInvite(field(form, 'email'), field(form, 'name').trim(), form.get('admin') === 'on');
     return { link: `${appUrl()}/invite/${token}` };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
+
+/** Wie bei der Einladung ohne Redirect, der Link öffnet das Konto. */
+export async function resetUserPasswordAction(_prev: InviteState, form: FormData): Promise<InviteState> {
+  const admin = await requireUser();
+  if (!admin.is_admin) notFound();
+  try {
+    return { link: `${appUrl()}/passwort/${await resetUserPassword(admin, Number(field(form, 'userId')))}` };
   } catch (err) {
     return { error: (err as Error).message };
   }

@@ -1,4 +1,5 @@
 import { getRegistration } from '../../src/auth.ts';
+import { mailReady } from '../../src/mail.ts';
 import { loginAction } from '../actions.ts';
 import { ErrorBox } from '../error-box.tsx';
 import { AuthCard } from '../auth-card.tsx';
@@ -23,6 +24,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
         <label className="field"><span>{t('Passwort')}</span><input name="password" type="password" autoComplete="current-password" required /></label>
         <ErrorBox error={error} />
         <Submit className="btn-primary w-full" busy={t('Melde an …')}>{t('Anmelden')}</Submit>
+        {mailReady() && <p className="text-center text-sm"><a className="link" href="/passwort">{t('Passwort vergessen?')}</a></p>}
       </form>
       {mode !== 'invite' && <a className="btn w-full" href="/registrieren">{mode === 'request' ? t('Einladung anfragen') : t('Registrieren')}</a>}
     </AuthCard>

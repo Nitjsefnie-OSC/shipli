@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 import { promisify } from 'node:util';
+import type { TransactionSql } from 'postgres';
 import { sql } from './db.ts';
 import { validateName } from './deploy.ts';
 
@@ -139,11 +140,71 @@ export async function checkPassword(user: User, password: string): Promise<void>
 export async function changePassword(user: User, current: string, next: string, keepSession: string): Promise<void> {
   if (next.length < MIN_PASSWORD) throw new Error(`Neues Passwort braucht mindestens ${MIN_PASSWORD} Zeichen`);
   await checkPassword(user, current);
-  await sql`UPDATE users SET password_hash = ${await hashPassword(next)} WHERE id = ${user.id}`;
-  // andere Geräte abmelden und API-Tokens widerrufen: wer das alte Passwort kannte, soll weder mit seiner Session
-  // noch mit einem selbst angelegten Token weitermachen
-  await sql`DELETE FROM sessions WHERE user_id = ${user.id} AND token_hash <> ${sha256(keepSession)}`;
-  await sql`UPDATE api_tokens SET revoked_at = now() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
+  const hash = await hashPassword(next);
+  await sql.begin((tx) => replacePassword(tx, user.id, hash, keepSession));
+}
+
+/**
+ * Andere Geräte abmelden, API-Tokens widerrufen und offene Links für ein neues Passwort löschen: wer das alte Passwort
+ * kannte, soll weder mit seiner Session noch mit einem selbst angelegten Token oder Link weitermachen.
+ */
+async function replacePassword(tx: TransactionSql, userId: number, hash: string, keepSession?: string): Promise<void> {
+  await tx`UPDATE users SET password_hash = ${hash} WHERE id = ${userId}`;
+  await tx`DELETE FROM sessions WHERE user_id = ${userId} ${keepSession ? tx`AND token_hash <> ${sha256(keepSession)}` : tx``}`;
+  await tx`UPDATE api_tokens SET revoked_at = now() WHERE user_id = ${userId} AND revoked_at IS NULL`;
+  await tx`DELETE FROM password_resets WHERE user_id = ${userId}`;
+}
+
+// --- Passwort vergessen -------------------------------------------------------
+
+/** Token für /passwort/<token>, 1 Stunde gültig. Wer ihn bekommen darf, entscheidet der Aufrufer. */
+export async function createPasswordReset(userId: number): Promise<string> {
+  const token = newToken();
+  await sql`DELETE FROM password_resets WHERE expires_at < now()`;
+  await sql`INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (${sha256(token)}, ${userId}, now() + interval '1 hour')`;
+  return token;
+}
+
+/**
+ * „Passwort vergessen?“, ohne Login erreichbar. Zählt nur den Versuch und gibt zurück, was nach der Antwort läuft (für
+ * after()): ob es das Konto gibt, verrät so weder der Text noch die Antwortzeit.
+ */
+export async function requestPasswordReset(email: string, send: (to: string, token: string) => Promise<void>, ip?: string, now = Date.now()): Promise<() => Promise<void>> {
+  email = email.trim().toLowerCase();
+  if (email.length > MAX_EMAIL) return async () => {};
+  const limits: [string, number][] = [[`reset:${email}`, MAX_REGISTRATIONS]];
+  if (ip) limits.push([`reset-ip:${throttled(ip)}`, MAX_REGISTRATIONS]);
+  if (!(await countAttempt(limits, now))) throw new Error('Zu viele Anfragen, warte 15 Minuten');
+  return async () => {
+    const [user] = await sql<{ id: number }[]>`SELECT id FROM users WHERE email = ${email} AND suspended_at IS NULL`;
+    if (user) await send(email, await createPasswordReset(user.id));
+  };
+}
+
+/** Gesperrte Konten bleiben zu, auch mit einem Link von vor der Sperre. */
+export async function resetByToken(token: string): Promise<{ email: string } | undefined> {
+  const [reset] = await sql<{ email: string }[]>`
+    SELECT u.email FROM password_resets r JOIN users u ON u.id = r.user_id
+    WHERE r.token_hash = ${sha256(token)} AND r.expires_at > now() AND u.suspended_at IS NULL`;
+  return reset;
+}
+
+/** Gibt die neue Session zurück. */
+export async function resetPassword(token: string, password: string): Promise<string> {
+  if (password.length < MIN_PASSWORD) throw new Error(`Passwort braucht mindestens ${MIN_PASSWORD} Zeichen`);
+  // vor dem Hash, wie in acceptInvite
+  if (!(await resetByToken(token))) throw new Error('Der Link ist abgelaufen oder wurde schon benutzt.');
+  const hash = await hashPassword(password);
+  const userId = await sql.begin(async (tx) => {
+    // löschen statt lesen: bei zwei gleichzeitigen Klicks bekommt nur einer die Zeile
+    const [reset] = await tx<{ user_id: number }[]>`
+      DELETE FROM password_resets r USING users u
+      WHERE r.token_hash = ${sha256(token)} AND r.expires_at > now() AND u.id = r.user_id AND u.suspended_at IS NULL RETURNING r.user_id`;
+    if (!reset) throw new Error('Der Link ist abgelaufen oder wurde schon benutzt.');
+    await replacePassword(tx, reset.user_id, hash);
+    return reset.user_id;
+  });
+  return createSession(userId);
 }
 
 /** Gibt die E-Mail normalisiert zurück. */
