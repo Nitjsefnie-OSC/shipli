@@ -25,7 +25,7 @@ export default async function Verbinden() {
           <li>{t('Im Agenten fragen, z. B. „Liste meine Shipli-Projekte“.')}</li>
         </ol>
         <p className="mt-3 text-sm text-muted">
-          {t('Der Agent hat deine Rechte: Projekte anlegen, deployen, Logs lesen, Variablen setzen und Domains anhängen. Löschen geht nur hier in der Oberfläche. Werte von Variablen zeigt Shipli nie an. Ein Token gilt 90 Tage und lässt sich unter Konto widerrufen.')}
+          {t('Der Agent hat deine Rechte: Projekte anlegen, deployen und zurückrollen, Logs lesen, Variablen setzen und Domains anhängen. Löschen geht nur hier in der Oberfläche. Werte von Variablen zeigt Shipli nie an. Ein Token gilt 90 Tage und lässt sich unter Konto widerrufen.')}
         </p>
       </section>
       <section {...card(2)}>

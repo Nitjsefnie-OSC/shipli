@@ -1,6 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { acceptInvite, createApiToken, createInvite, listApiTokens, revokeApiToken, userByApiToken, userBySession } from './auth.ts';
 import { createProject } from './projects.ts';
 import { cut, handleMcp, MAX_CHARS, RATE, untrusted } from './mcp.ts';
@@ -89,7 +91,7 @@ test('Genau diese Tools, kein Löschen', db, async () => {
   const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result;
   assert.deepEqual(tools.map((t: { name: string }) => t.name).sort(), [
     'add_domain', 'create_database', 'create_project', 'deploy', 'get_build_log', 'get_database_status', 'get_deploy_status', 'get_domain_status', 'get_runtime_log',
-    'list_projects', 'list_repos', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'start_project', 'stop_project', 'unset_env',
+    'list_deploys', 'list_projects', 'list_repos', 'rollback', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'start_project', 'stop_project', 'unset_env',
   ]);
   assert.ok(!tools.some((t: { name: string; description: string }) => /delete|remove/i.test(t.name)));
 });
@@ -100,7 +102,7 @@ test('User A sieht und ändert keine Projekte von B', db, async () => {
   const bProject = await createProject(b.user, 'geheim', 'https://github.com/heroku/node-js-getting-started');
   await sql`INSERT INTO project_env (project_id, key, value) VALUES (${bProject}, 'B_KEY', 'b-wert')`;
   await sql`INSERT INTO project_databases (project_id, size_mib, env_name) VALUES (${bProject}, 1024, 'DATABASE_URL')`;
-  const [bDeploy] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id, status, log) VALUES (${bProject}, 'failed', 'log von b') RETURNING id`;
+  const [bDeploy] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id, status, log) VALUES (${bProject}, 'done', 'log von b') RETURNING id`;
 
   assert.doesNotMatch((await call(a.token, 'list_projects')).text, /geheim/);
   for (const [tool, args] of [
@@ -108,6 +110,8 @@ test('User A sieht und ändert keine Projekte von B', db, async () => {
     ['set_env', { project_id: bProject, key: 'X', value: 'y' }],
     ['unset_env', { project_id: bProject, key: 'B_KEY' }],
     ['deploy', { project_id: bProject }],
+    ['list_deploys', { project_id: bProject }],
+    ['rollback', { project_id: bProject, deployment_id: bDeploy.id }],
     ['stop_project', { project_id: bProject }],
     ['start_project', { project_id: bProject }],
     ['add_domain', { project_id: bProject, domain: `m${suffix}.example.com` }],
@@ -164,6 +168,31 @@ test('deploy gibt die ID sofort zurück, ein zweiter meldet den laufenden Build'
   setTimeout(() => sql`UPDATE deployments SET status = 'failed' WHERE id = ${deployment_id}`.then(() => {}), 1000);
   assert.equal(JSON.parse((await call(token, 'get_deploy_status', { deployment_id })).text).status, 'failed');
   assert.ok(Date.now() - t0 < 6000);
+});
+
+test('Zurückrollen: die Liste zeigt, wohin es geht, und rollback startet genau das', db, async () => {
+  const { user, token } = await newUser('zurueck');
+  const project_id = await createProject(user, 'app', 'https://github.com/heroku/node-js-getting-started');
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const [old, gone, now] = (await sql<{ id: number }[]>`INSERT INTO deployments (project_id, status, sha, digest)
+    SELECT ${project_id}, 'done', repeat(c, 40), ${digest} FROM unnest(ARRAY['1', '2', '3']) c RETURNING id`).map((d) => d.id);
+  // zot kennt alle ausser dem zweiten
+  const zot = createServer((req, res) => void res.writeHead(req.url!.endsWith('2') ? 404 : 200, { 'Docker-Content-Digest': digest }).end());
+  await new Promise<void>((r) => zot.listen(0, '127.0.0.1', r));
+  process.env.SHIPLI_REGISTRY_API = `http://127.0.0.1:${(zot.address() as AddressInfo).port}`;
+  try {
+    const list = JSON.parse((await call(token, 'list_deploys', { project_id })).text);
+    assert.deepEqual(list.map((d: { id: number; rollback: boolean }) => [d.id, d.rollback]), [[now, false], [gone, false], [old, true]]);
+    assert.match((await call(token, 'rollback', { project_id, deployment_id: gone })).text, /no longer exists/);
+    const before = started.length;
+    const r = await call(token, 'rollback', { project_id, deployment_id: old });
+    assert.ok(!r.error, r.text);
+    assert.equal(started.length, before + 1);
+    assert.ok(JSON.parse(r.text).deployment_id > now);
+  } finally {
+    delete process.env.SHIPLI_REGISTRY_API;
+    zot.close();
+  }
 });
 
 test('Build-Log steht als fremder Inhalt im Block', db, async () => {
