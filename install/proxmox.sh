@@ -394,10 +394,12 @@ Login, password and what is left to do: run \`shipli status\` on $(hostname)."
 # --- Hintergrund und Stand ------------------------------------------------------------------------------------------
 
 log=$state/install.log
+# SHIPLI_BIN und SHIPLI_PROFILE nur für die Tests
+bin=${SHIPLI_BIN:-/usr/local/bin} profile=${SHIPLI_PROFILE:-/etc/profile.d}
 link_cli() {
   local to=$src/install/proxmox.sh
   [ ! -e "$HOME/shipli/current" ] || to=$HOME/shipli/current/install/proxmox.sh
-  if [ -w /usr/local/bin ]; then ln -sf "$to" /usr/local/bin/shipli
+  if [ -w "$bin" ]; then ln -sf "$to" "$bin/shipli"
   else mkdir -p ~/.local/bin && ln -sf "$to" ~/.local/bin/shipli; fi
 }
 step() { echo "$1" > "$state/step"; printf '\n== %s  %s\n' "$(date +%H:%M)" "$1"; }
@@ -417,9 +419,9 @@ REMOTE
 # eine Zeile beim nächsten Login in der Shell des Hosts
 login_note() {
   echo "$1" > "$state/login-note"
-  [ -w /etc/profile.d ] || return 0
+  [ -w "$profile" ] || return 0
   # shellcheck disable=SC2016
-  printf '# Shipli (install/proxmox.sh)\ncase $- in *i*) [ ! -r "%s" ] || cat "%s" ;; esac\n' "$state/login-note" "$state/login-note" > /etc/profile.d/shipli.sh
+  printf '# Shipli (install/proxmox.sh)\ncase $- in *i*) [ ! -r "%s" ] || cat "%s" ;; esac\n' "$state/login-note" "$state/login-note" > "$profile/shipli.sh"
 }
 running() { [ -e "$state/lock" ] && ! flock -n "$state/lock" true; }
 
@@ -491,7 +493,7 @@ EOF
     echo "  $bad No HTTPS certificate yet. It follows by itself once both of these are right:"
     dns=$(check_dns "$SHIPLI_HOST" "$SHIPLI_PUBLIC_IP")
     if [ -z "$dns" ]; then echo "      $good DNS: $SHIPLI_HOST -> $SHIPLI_PUBLIC_IP"
-    else sed "s/^NOTE /      $bad /" <<<"$dns"; fi
+    else echo "${dns//NOTE /      $bad }"; fi
     if [ "$SHIPLI_TRUSTED_IPS" = "[]" ]; then echo "      ? Router: forward TCP 80 and 443 to $SHIPLI_INGRESS_IP"
     else echo "      ? Proxy: SNI passthrough to $SHIPLI_INGRESS_IP, port 80 too (examples in $src/examples/)"; fi
     reason=$(k -n shipli-system get challenges.acme.cert-manager.io -o 'jsonpath={.items[0].status.reason}' 2>/dev/null) || reason=""

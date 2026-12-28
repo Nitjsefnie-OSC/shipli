@@ -29,7 +29,7 @@ const bash5 = Number(spawnSync('bash', ['-c', 'echo ${BASH_VERSINFO[0]}'], { enc
 function install(t: { after(fn: () => void): void }, stubs: Record<string, string>, answers: string[], env: Record<string, string> = {}, config = '', args: string[] = [], files: Record<string, string> = {}) {
   const home = mkdtempSync(join(tmpdir(), 'shipli-install-'));
   t.after(() => rmSync(home, { recursive: true }));
-  for (const d of ['bin', '.ssh']) mkdirSync(join(home, d));
+  for (const d of ['bin', 'cli', '.ssh']) mkdirSync(join(home, d));
   for (const f of ['id_ed25519', 'id_ed25519.pub']) writeFileSync(join(home, '.ssh', f), 'ssh-ed25519 AAAA test');
   const file = join(home, 'shipli.env');
   if (config) writeFileSync(file, config);
@@ -43,7 +43,7 @@ function install(t: { after(fn: () => void): void }, stubs: Record<string, strin
     chmodSync(join(home, 'bin', name), 0o755);
   }
   const r = spawnSync(realBash, ['install/proxmox.sh', ...args], {
-    env: { NODE_ENV: 'test', PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, SHIPLI_ENV: file, ...env }, encoding: 'utf8', input: answers.join('\n') + '\n', timeout: 60_000,
+    env: { NODE_ENV: 'test', PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, SHIPLI_ENV: file, SHIPLI_BIN: join(home, 'cli'), SHIPLI_PROFILE: join(home, 'cli'), ...env }, encoding: 'utf8', input: answers.join('\n') + '\n', timeout: 60_000,
   });
   return { out: r.stdout + r.stderr, status: r.status, calls: readFileSync(join(home, 'calls'), 'utf8'), read: (f: string) => readFileSync(join(home, f), 'utf8'), config: existsSync(file) ? readFileSync(file, 'utf8') : '' };
 }
@@ -171,9 +171,11 @@ esac`;
 ${answer('$h')}`,
     'ssh-copy-id': 'd=$(dirname "$0")/..; touch "$d/key-${!##root@}"',
     'ssh-keygen': '', 'ssh-add': '',
-    // gibt es auf macOS nicht; setsid startet nur, flock meldet immer „frei“
+    // gibt es auf macOS nicht: setsid startet nur, flock meldet immer „frei“. Auf Linux laufen die echten
+    ...(process.platform === 'linux' ? {} : {
     setsid: 'exec "$@"', nohup: 'exec "$@"', flock: '',
     tail: `case "$*" in *--pid*) while kill -0 "$(sed 's/.*--pid=\\([0-9]*\\).*/\\1/' <<<"$*")" 2>/dev/null; do sleep 0.1; done; cat "\${!#}";; *) exec /usr/bin/tail "$@";; esac`,
+    }),
   };
 };
 
@@ -220,6 +222,8 @@ test('Installer im Hintergrund: scheitert er, stehen Schritt, Grund und der näc
   assert.notEqual(status, 0);
   assert.equal(read('result').trim(), '1');
   assert.match(read('login-note'), /stopped/);
+  assert.match(read('cli/shipli.sh'), /login-note/);
+  assert.match(read('cli/shipli'), /^#!.*bash/, 'der Befehl shipli ist schon vor dem Ende da');
 });
 
 test('shipli status: Adresse, Login und was noch fehlt', { skip: !bash5 }, (t) => {
