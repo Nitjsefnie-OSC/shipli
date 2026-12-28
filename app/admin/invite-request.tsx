@@ -6,8 +6,10 @@ import { ErrorBox } from '../error-box.tsx';
 import { Submit } from '../submit.tsx';
 import { useT } from '../lang.tsx';
 import { InviteLink } from './invite-link.tsx';
+import { LimitFields } from './limit-fields.tsx';
+import type { Limits } from '../../src/limits.ts';
 
-export function InviteRequestRow({ id, name, email, message, date }: { id: number; name: string; email: string; message: string; date: string }) {
+export function InviteRequestRow({ id, name, email, message, limits, date }: { id: number; name: string; email: string; message: string; limits: Limits; date: string }) {
   const t = useT();
   const [state, approve] = useActionState<InviteState, FormData>(approveRequestAction, {});
   const done = state.sent || state.link;
@@ -23,8 +25,12 @@ export function InviteRequestRow({ id, name, email, message, date }: { id: numbe
       {state.sent && <p className="notice-ok" role="status">{t('Freigegeben, der Link ist per Mail an {0} unterwegs.', email)}</p>}
       {state.link && <InviteLink link={state.link} />}
       {!done && (
-        <div className="flex flex-wrap gap-3">
-          <form action={approve}><input type="hidden" name="requestId" value={id} /><Submit className="btn-primary" busy={t('Wird freigegeben …')}>{t('Freigeben')}</Submit></form>
+        <div className="flex flex-wrap items-end gap-3">
+          <form action={approve} className="grid w-full grid-cols-2 items-end gap-3 sm:w-auto sm:flex-1 sm:grid-cols-6">
+            <input type="hidden" name="requestId" value={id} />
+            <LimitFields limits={limits} />
+            <Submit className="btn-primary" busy={t('Wird freigegeben …')}>{t('Freigeben')}</Submit>
+          </form>
           <form action={rejectRequestAction}><input type="hidden" name="requestId" value={id} /><Submit className="btn" busy={t('Wird gelöscht …')}>{t('Ablehnen')}</Submit></form>
         </div>
       )}

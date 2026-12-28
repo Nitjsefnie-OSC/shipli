@@ -5,6 +5,7 @@ import type { TransactionSql } from 'postgres';
 import { sql } from './db.ts';
 import { validateName } from './deploy.ts';
 import type { Lang } from './i18n.ts';
+import { validateLimits, type Limits } from './limits.ts';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 const sha256 = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -241,11 +242,11 @@ async function checkNewUser(email: string, name: string): Promise<string> {
   return email;
 }
 
-export async function createInvite(email: string, name: string, admin = false): Promise<string> {
+export async function createInvite(email: string, name: string, admin = false, limits: Limits | null = null): Promise<string> {
   name = name.trim().toLowerCase();
   email = await checkNewUser(email, name);
   const token = newToken();
-  await sql`INSERT INTO invites (token_hash, email, name, admin, expires_at) VALUES (${sha256(token)}, ${email}, ${name}, ${admin}, now() + interval '7 days')`;
+  await sql`INSERT INTO invites (token_hash, email, name, admin, limits, expires_at) VALUES (${sha256(token)}, ${email}, ${name}, ${admin}, ${limits && sql.json(limits)}, now() + interval '7 days')`;
   return token;
 }
 
@@ -274,14 +275,14 @@ export async function acceptInvite(token: string, password: string): Promise<str
   const passwordHash = await hashPassword(password);
   const userId = await sql.begin(async (tx) => {
     // FOR UPDATE: ein Link lässt sich auch bei zwei gleichzeitigen Klicks nur einmal einlösen
-    const [invite] = await tx<{ email: string; name: string; admin: boolean }[]>`
-      SELECT email, name, admin FROM invites WHERE token_hash = ${sha256(token)} AND used_at IS NULL AND expires_at > now() FOR UPDATE`;
+    const [invite] = await tx<{ email: string; name: string; admin: boolean; limits: Limits | null }[]>`
+      SELECT email, name, admin, limits FROM invites WHERE token_hash = ${sha256(token)} AND used_at IS NULL AND expires_at > now() FOR UPDATE`;
     if (!invite) throw new Error('Einladung ungültig oder abgelaufen');
     // Einladung von vor der Sperre (Konto danach gelöscht oder von zot-sync nachgetragen)
     const [gone] = await tx`SELECT 1 FROM deleted_names WHERE name = ${invite.name}`;
     if (gone) throw new Error(`Der Name "${invite.name}" ist gesperrt, bitte um eine neue Einladung mit anderem Namen`);
     const [user] = await tx<{ id: number }[]>`
-      INSERT INTO users (email, name, password_hash, is_admin) VALUES (${invite.email}, ${invite.name}, ${passwordHash}, ${invite.admin}) RETURNING id`;
+      INSERT INTO users ${tx({ email: invite.email, name: invite.name, password_hash: passwordHash, is_admin: invite.admin, ...invite.limits })} RETURNING id`;
     await tx`UPDATE invites SET used_at = now() WHERE token_hash = ${sha256(token)}`;
     return user.id;
   });
@@ -358,11 +359,12 @@ export async function listInviteRequests(): Promise<InviteRequest[]> {
 }
 
 /** Macht aus der Anfrage eine Einladung. Scheitert das (Name inzwischen vergeben), bleibt die Anfrage stehen. */
-export async function approveInviteRequest(id: number): Promise<InviteRequest & { token: string }> {
+export async function approveInviteRequest(id: number, limits: Limits): Promise<InviteRequest & { token: string }> {
+  validateLimits(limits);
   return sql.begin(async (tx) => {
     const [request] = await tx<InviteRequest[]>`DELETE FROM invite_requests WHERE id = ${id} RETURNING *`;
     if (!request) throw new Error('Anfrage nicht mehr da, vermutlich schon erledigt');
-    return { ...request, token: await createInvite(request.email, request.name) };
+    return { ...request, token: await createInvite(request.email, request.name, false, limits) };
   });
 }
 

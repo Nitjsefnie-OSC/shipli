@@ -43,7 +43,7 @@ What this does not cover: one VM has no failover (it can [grow to three](#after-
 
 ## What it does
 
-- Invite-only sign-up by default; you can also let people request an invite and approve them one by one. Every user works in their own isolated namespace
+- Invite-only sign-up by default; you can also let people request an invite and approve them one by one, each with their own limits. Every user works in their own isolated namespace
 - Connect a GitHub repo (private ones too), deploy on every push, no Dockerfile needed (Railpack), or build your own Dockerfile with path, context and stage
 - Roll back to an earlier deploy within seconds, without a new build. The registry keeps the images of about the last five commits per project
 - Per project: run it single (one pod) or in cluster mode (two pods on different nodes, survives a node outage and redeploys without downtime, no persistent folder)
