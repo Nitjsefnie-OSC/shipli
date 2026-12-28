@@ -178,7 +178,7 @@ case $args in
   "get deploy -A"*) echo "zot/zot-0|1|1"; echo "shipli-u-anna/kaputt|1|" ;;
   "get ds -A"*) echo "kube-system/traefik|3|3" ;;
   "get pod -A -l cnpg.io/instanceRole=primary"*spec.nodeName=shipli-1*) echo "shipli-u-anna|blog-db-1|blog-db"; echo "shipli-system|shipli-db-1|shipli-db" ;;
-  "get pod -A --field-selector status.phase=Running"*) echo "zot|zot-0-abc|zot-pvc-zot-0"; echo "kube-system|coredns-abc|" ;;
+  "get pod -A --field-selector status.phase=Running"*) echo "zot|zot-0-abc|zot-pvc-zot-0"; echo "kube-system|coredns-abc|"; echo "shipli-u-anna|blog-1|"; echo "shipli-system|shipli-abc|" ;;
   "cordon "*) log "cordon $(node)"; echo true > "$C/cordoned.$(node)" ;;
   "uncordon "*) log "uncordon $(node)"; echo > "$C/cordoned.$(node)" ;;
   "drain "*) log "drain $(node)"; [ "$(val fail)" = "drain $(node)" ] && { echo "Cannot evict pod" >&2; exit 1; }
@@ -351,7 +351,7 @@ describe('Updates', { concurrency: 4 }, () => {
     assert.deepEqual(no.steps, []);
     const r = await c.update({ SHIPLI_YES: '1' });
     assert.equal(r.status, 0, r.out);
-    assert.deepEqual(r.steps, ['snapshot 1', 'apt 1', 'k3s 1', 'cordon 1', '-n zot delete pod zot-0-abc --wait=false', 'reboot 1', 'uncordon 1']);
+    assert.deepEqual(r.steps, ['snapshot 1', 'apt 1', 'k3s 1', 'cordon 1', '-n zot delete pod zot-0-abc --wait=false', '-n shipli-u-anna delete pod blog-1 --wait=false', '-n shipli-system delete pod shipli-abc --wait=false', 'reboot 1', 'uncordon 1']);
   });
 
   test('update-nodes mit einer VM: k3s kam beim ersten Lauf nicht mehr hoch', async (t) => {
