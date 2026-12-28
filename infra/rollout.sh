@@ -53,8 +53,11 @@ if ! k -n shipli-system get clusters.postgresql.cnpg.io shipli-db >/dev/null 2>&
   k apply -f - <<<"$db"
   k -n shipli-system wait clusters.postgresql.cnpg.io/shipli-db --for=condition=Ready --timeout=900s
 fi
-# db.yaml gilt nur beim Anlegen: von einer auf drei VMs kommt hier die zweite Instanz dazu
-k -n shipli-system patch clusters.postgresql.cnpg.io shipli-db --type merge -p "{\"spec\":{\"instances\":$SHIPLI_COPIES}}" >/dev/null
+# db.yaml gilt nur beim Anlegen: von einer auf drei VMs kommt hier die zweite Instanz dazu. Mit ihr gilt ein Commit erst,
+# wenn ihn beide haben (preferred: fällt eine aus, schreibt die andere allein weiter); mit einer lehnt CNPG das ab
+sync=null
+[ "$SHIPLI_COPIES" -gt 1 ] && sync='{"method":"any","number":1,"dataDurability":"preferred"}'
+k -n shipli-system patch clusters.postgresql.cnpg.io shipli-db --type merge -p "{\"spec\":{\"instances\":$SHIPLI_COPIES,\"postgresql\":{\"synchronous\":$sync}}}" >/dev/null
 k apply -f - <<<"$manifest" | grep -v unchanged || true
 # beim ersten Mal kommen Longhorn-Volume und Image dazu, das dauert länger
 k -n shipli-system rollout status deploy/shipli --timeout="${SHIPLI_ROLLOUT_TIMEOUT:-300s}"

@@ -39,6 +39,8 @@ How that compares, according to the docs of each project (December 2026):
 
 There are other platforms for Kubernetes, such as [Kubero](https://www.kubero.dev/docs/) and [Canine](https://github.com/CanineHQ/canine). They fit better if you already have a cluster: Shipli always creates its own.
 
+Both copies of a database confirm a write before the app gets its answer, so a failover loses nothing that was already saved. If the standby is down, the primary keeps writing alone until it is back: anything saved in that window exists once, and would be lost if the primary's storage died too.
+
 What this does not cover: one VM has no failover (it can [grow to three](#after-the-install) later), three VMs on the same Proxmox host fail together with it, and your router and internet connection stay single. Backups are a [separate step](#backups).
 
 ## What it does

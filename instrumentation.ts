@@ -9,6 +9,7 @@ export async function register() {
   if (process.env.SHIPLI_METRICS === 'off') return;
   const { startCollector } = await import('./src/metrics.ts');
   startCollector();
-  const { refreshPolicies } = await import('./src/databases.ts');
+  const { refreshPolicies, refreshDatabases } = await import('./src/databases.ts');
   void refreshPolicies().catch((err) => console.warn(`Policies nicht erneuert: ${(err as Error).message}`));
+  void refreshDatabases().catch((err) => console.warn(`Datenbanken nicht umgestellt: ${(err as Error).message}`));
 }

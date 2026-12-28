@@ -12,7 +12,7 @@ import { acceptInvite, createApiToken, createInvite, createSession, login, reset
 import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { watchCrashes } from './alarm.ts';
-import { refreshPolicies } from './databases.ts';
+import { refreshDatabases, refreshPolicies } from './databases.ts';
 import { dumpDatabase } from './db-dump.ts';
 import { envHash, imageBytes, runtimeLog } from './deploy.ts';
 import { sql } from './db.ts';
@@ -48,6 +48,7 @@ let unobserved = 0;
 const appLogs: string[] = [];
 // Namespaces, die es schon gibt, und jede NetworkPolicy, die ankam
 const namespaces = new Set<string>();
+const clusterPatches: unknown[] = [];
 const policies: { metadata: { name: string; namespace: string }; spec: { ingress: { from?: unknown }[] } }[] = [];
 // Job eines Datenbank-Downloads; dumpJob startet ihn, oder meldet 409, wenn schon einer läuft
 let dumpJob: ((job: V1Job) => number) | undefined;
@@ -65,6 +66,7 @@ async function cluster(req: IncomingMessage, res: ServerResponse) {
     if (!Array.isArray(patch)) images.set(pathname.split('/').at(-1)!, patch.spec.template.spec.containers[0].image);
   }
   if (req.method === 'PATCH' && pathname.includes('/networkpolicies/')) policies.push(JSON.parse(body));
+  if (req.method === 'PATCH' && pathname.includes('/clusters/')) clusterPatches.push([pathname.split('/').slice(-3).join('/'), req.headers['content-type'], JSON.parse(body).spec]);
   const json = (value: unknown, status = 200) => void res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
   const last = pathname.split('/').at(-1)!;
   if (pathname === '/metrics') return void res.end(zotMetrics);
@@ -402,6 +404,18 @@ test('Beim Start: bestehende Namespaces bekommen die heutigen Policies, mit Herk
     `shipli-u-${app.name}/shipli-default`, `shipli-u-${withDb.name}/shipli-db`, `shipli-u-${withDb.name}/shipli-default`,
   ].sort());
   assert.ok(policies.every((p) => p.spec.ingress.every((rule) => rule.from)), JSON.stringify(policies));
+});
+
+test('Beim Start: Datenbanken im Cluster-Modus stellen auf die synchrone Kopie um, einzelne nicht', db, async () => {
+  const u = await newUser('sync');
+  for (const [name, replicas] of [['zwei', 2], ['eine', 1]] as const) {
+    await sql`INSERT INTO project_databases (project_id, size_mib) VALUES (${await createProject(u, name, 'https://github.com/lueli11/webseite', replicas)}, 512)`;
+  }
+  clusterPatches.length = 0;
+  await refreshDatabases();
+  assert.deepEqual(clusterPatches.filter((p) => JSON.stringify(p).includes(`shipli-u-${u.name}/`)), [
+    [`shipli-u-${u.name}/clusters/zwei-db`, 'application/merge-patch+json', { postgresql: { synchronous: { method: 'any', number: 1, dataDurability: 'preferred' } } }],
+  ]);
 });
 
 test('Datenbank-Download: nur für den Besitzer, einer aufs Mal, die Datei kommt aus dem Job', { skip: db.skip || (process.platform !== 'linux' && 'nur Linux') }, async () => {

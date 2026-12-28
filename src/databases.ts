@@ -1,6 +1,6 @@
 // Postgres pro Projekt (Phase 9): ein eigener CloudNativePG-Cluster im Namespace des Users, kein gemeinsamer Server.
 // So gelten NetworkPolicy, Quota und PSA des Users auch für die Datenbank, und fremde Apps erreichen sie nicht.
-import { AppsV1Api, CoreV1Api, CustomObjectsApi, DiscoveryV1Api, KubeConfig, KubernetesObjectApi, type KubernetesObject } from '@kubernetes/client-node';
+import { AppsV1Api, CoreV1Api, CustomObjectsApi, DiscoveryV1Api, KubeConfig, KubernetesObjectApi, PatchStrategy, type KubernetesObject } from '@kubernetes/client-node';
 import { sql } from './db.ts';
 import { apply, appEnv, dbOf, defaultPod, deleteIfExists, labels, namespaceManifests, namespaceOf, quotaShortfall, validateEnvKey } from './deploy.ts';
 import { getLimits } from './limits.ts';
@@ -22,6 +22,10 @@ const kube = () => {
   kc.loadFromDefault();
   return kc;
 };
+
+/** Zwei Instanzen: ein Commit gilt erst, wenn ihn auch die Replika hat, sonst fehlen nach einem Umschalten die letzten
+ *  Sekunden. preferred: fällt die Replika aus, schreibt der Primary allein weiter. Mit einer Instanz lehnt CNPG es ab. */
+const synchronous = (instances: number) => (instances > 1 ? { synchronous: { method: 'any', number: 1, dataDurability: 'preferred' } } : {});
 
 const gb = (mib: number) => `${(mib / 1024).toLocaleString('de-CH', { maximumFractionDigits: 2 })} GB`;
 
@@ -57,7 +61,7 @@ export function dbManifests(user: string, project: string, sizeMib: number, inst
         storage: { size: `${sizeMib}Mi` },
         // Standard wäre 1 GB WAL, unbegrenzt für eine ausgefallene Replika und wal_keep_size 512 MB (CNPG): das füllt
         // ein kleines Volume, dann startet Postgres nicht mehr (landingpage-db 05.12.2026, 512 MiB voll)
-        postgresql: { parameters: { max_wal_size: wal, max_slot_wal_keep_size: wal, wal_keep_size: wal } },
+        postgresql: { ...synchronous(instances), parameters: { max_wal_size: wal, max_slot_wal_keep_size: wal, wal_keep_size: wal } },
         // toter Node: Ersatz nach 30 s statt 5 min, wie bei den Apps
         affinity: { tolerations: ['not-ready', 'unreachable'].map((t) => ({ key: `node.kubernetes.io/${t}`, operator: 'Exists', effect: 'NoExecute', tolerationSeconds: 30 })) },
       },
@@ -190,6 +194,22 @@ export async function deleteDatabase(user: User, projectId: number, confirm: str
   // zuerst im Cluster: schlägt das fehl, bleibt die Zeile und Löschen lässt sich wiederholen
   await deleteIfExists(KubernetesObjectApi.makeApiClient(kc), 'postgresql.cnpg.io/v1', 'Cluster', dbOf(project.name), namespaceOf(user.name));
   await sql`DELETE FROM project_databases WHERE project_id = ${projectId}`;
+}
+
+/** Beim Start von Shipli: Datenbanken im Cluster-Modus, die vor der synchronen Kopie angelegt wurden, stellen um (ohne
+ *  Neustart, Postgres lädt nur die Konfiguration neu). Ein Patch statt apply: der legte einen gelöschten Cluster neu an. */
+export async function refreshDatabases(): Promise<void> {
+  const objects = KubernetesObjectApi.makeApiClient(kube());
+  const dbs = await sql<{ user: string; project: string; replicas: number }[]>`
+    SELECT u.name AS user, p.name AS project, p.replicas FROM project_databases d JOIN projects p ON p.id = d.project_id JOIN users u ON u.id = p.user_id
+    WHERE p.replicas > 1`;
+  for (const { user, project, replicas } of dbs) {
+    const patch = { apiVersion: 'postgresql.cnpg.io/v1', kind: 'Cluster', metadata: { name: dbOf(project), namespace: namespaceOf(user) }, spec: { postgresql: synchronous(replicas) } };
+    await objects.patch(patch as KubernetesObject, undefined, undefined, 'shipli', undefined, PatchStrategy.MergePatch).catch((err) => {
+      // wird gerade angelegt oder gelöscht; ein Fehler bei einer Datenbank hält die anderen nicht auf
+      if ((err as { code?: number }).code !== 404) console.warn(`Datenbank ${user}/${project}: ${(err as Error).message}`);
+    });
+  }
 }
 
 /** Beim Start von Shipli: bestehende Namespaces bekommen die Policies der neuen Version sofort statt beim nächsten Deploy. */
