@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { sql } from './db.ts';
 import { acceptInvite, createInvite, userBySession } from './auth.ts';
-import { firstSteps, hideFirstSteps } from './first-steps.ts';
+import { translator } from './i18n.ts';
+import { firstSteps, hideFirstSteps, testStep } from './first-steps.ts';
 
 const db = { skip: !process.env.DATABASE_URL && 'DATABASE_URL fehlt' };
 const suffix = randomBytes(3).toString('hex');
@@ -42,7 +43,9 @@ test('Erste Schritte: ein User sieht nur seine, erledigt ist, was stimmt', db, a
 
   await sql`UPDATE github_apps SET installation_id = 1 WHERE user_id = ${u.id}`;
   await sql`INSERT INTO domains (project_id, name) VALUES (${id}, ${`${suffix}.example.com`})`;
-  assert.equal(await firstSteps(u), undefined, 'alles erledigt: Karte weg');
+  assert.deepEqual(open(await firstSteps(u)), ['domain'], 'eingetragen allein reicht nicht');
+  await sql`UPDATE domains SET status = 'cert' WHERE project_id = ${id}`;
+  assert.deepEqual(open(await firstSteps(u)), []);
 });
 
 test('Erste Schritte: Admin mit Initialpasswort, Zertifikat und Backup; ausgeblendet bleibt weg', db, async () => {
@@ -55,9 +58,36 @@ test('Erste Schritte: Admin mit Initialpasswort, Zertifikat und Backup; ausgeble
   assert.deepEqual(open(steps), ['password', 'https', 'github', 'project', 'domain', 'backup'], 'Freunde gibt es schon');
   assert.deepEqual(steps![1], { key: 'https', done: false, host: 'shipli.example.com', dns: { state: 'warten', text: 'noch kein Eintrag' } });
   Object.assign(process.env, { SHIPLI_ADMIN_PASSWORD: 'ein-anderes', SHIPLI_BACKUP_TARGET: 's3://x@y/' });
-  assert.deepEqual(open(await firstSteps(a, async () => true, dns)), ['github', 'project', 'domain']);
+  assert.deepEqual(open(await firstSteps(a, async () => true, dns)), ['github', 'project', 'domain', 'backup'], 'ein Ziel allein ist noch kein Backup');
   process.env.SHIPLI_DOMAIN_SCHEME = 'https';
   assert.ok(!(await firstSteps(a, async () => false, dns))!.some((s) => s.key === 'https'), 'ein Proxy davor hat das Zertifikat');
   await hideFirstSteps(a.id);
   assert.equal(await firstSteps(a, async () => false, dns), undefined);
+});
+
+test('Schritt testen: sagt, woran es liegt', db, async () => {
+  const de = translator('de');
+  const u = await newUser('tester');
+  const says = async (key: string) => { const r = await testStep(u, key, de); return `${r.ok ? '✓' : '✗'} ${r.text}`; };
+  assert.equal(await says('github'), '✗ Noch keine GitHub App erstellt');
+  assert.equal(await says('domain'), '✗ Noch keine Domain eingetragen');
+  assert.equal(await says('project'), '✗ Noch kein Projekt angelegt');
+  const [{ id }] = await sql<{ id: number }[]>`INSERT INTO projects (user_id, name, repo) VALUES (${u.id}, 'shop', 'https://github.com/a/b') RETURNING id`;
+  assert.equal(await says('project'), '✗ shop ist angelegt, aber noch nie deployt');
+  await sql`INSERT INTO deployments (project_id, status) VALUES (${id}, 'failed')`;
+  assert.match(await says('project'), /^✗ Der letzte Deploy von shop ist gescheitert/);
+  await sql`INSERT INTO deployments (project_id, status) VALUES (${id}, 'done')`;
+  assert.match(await says('project'), /^✓/);
+  // Schritte der Admins gibt es für andere nicht
+  for (const key of ['backup', 'password', 'erfunden']) await assert.rejects(testStep(u, key, de), /Diesen Schritt gibt es nicht/);
+
+  const a = await newUser('chef2', true);
+  Object.assign(process.env, { SHIPLI_ADMIN_EMAIL: a.email, SHIPLI_ADMIN_PASSWORD: 'langes-passwort', SHIPLI_APP_URL: 'https://shipli.example.com' });
+  delete process.env.SHIPLI_DOMAIN_SCHEME;
+  delete process.env.SHIPLI_BACKUP_TARGET;
+  const cert = async () => false;
+  assert.match((await testStep(a, 'password', de, cert, async () => ({ state: 'ok', text: 'stimmt' }))).text, /gilt noch/);
+  assert.match((await testStep(a, 'https', de, cert, async () => ({ state: 'falsch', text: 'zeigt auf 1.2.3.4 statt 5.6.7.8' }))).text, /^DNS von shipli.example.com: zeigt auf 1\.2\.3\.4/);
+  assert.match((await testStep(a, 'https', de, cert, async () => ({ state: 'ok', text: 'stimmt' }))).text, /Port 80/);
+  assert.deepEqual(await testStep(a, 'backup', de, cert, async () => ({ state: 'ok', text: 'stimmt' })), { ok: false, text: 'Es ist kein Ziel eingerichtet' });
 });

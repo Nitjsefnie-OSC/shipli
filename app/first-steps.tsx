@@ -4,6 +4,7 @@ import type { User } from '../src/auth.ts';
 import type { T } from '../src/i18n.ts';
 import { hideFirstStepsAction } from './actions.ts';
 import { getT } from './i18n.ts';
+import { StepRow } from './step-row.tsx';
 import { Submit } from './submit.tsx';
 
 type Text = { title: string; text: ReactNode; href?: string; action?: string };
@@ -18,7 +19,7 @@ function describe(step: Step, t: T): Text {
     case 'https': return {
       title: t('Shipli von aussen erreichbar machen'),
       text: <>
-        {t('Leite im Router TCP 80 und 443 an die Ingress-IP weiter. Das Zertifikat kommt danach von selbst.')}
+        {t('Im Router müssen die Ports 80 und 443 auf Shipli zeigen. Die genaue Adresse nennt dir „shipli status“ auf dem Proxmox-Host. Das Zertifikat für HTTPS kommt danach von selbst.')}
         {step.dns && <> {t('DNS von {0}:', step.host)} <strong className={step.dns.state === 'ok' ? 'text-ok' : 'text-warn'}>{t(step.dns.text)}</strong></>}
       </>,
     };
@@ -31,7 +32,7 @@ function describe(step: Step, t: T): Text {
     };
     case 'project': return {
       title: t('Erstes Projekt deployen'),
-      text: t('Name und Repo wählen, „Anlegen“, dann auf der Projektseite „Jetzt deployen“. Ein Dockerfile braucht es nicht, die App muss nur auf $PORT hören.'),
+      text: t('Trag unten einen Namen ein, wähle dein GitHub-Repo und klick auf „Anlegen“. Auf der Projektseite klickst du dann auf „Jetzt deployen“, und Shipli baut deine App und stellt sie online.'),
       href: '#neu', action: t('Neues Projekt'),
     };
     case 'domain': return {
@@ -52,7 +53,7 @@ function describe(step: Step, t: T): Text {
   }
 }
 
-/** Die ersten Schritte eines neuen Kontos, bis alles erledigt oder ausgeblendet ist. */
+/** Die ersten Schritte eines neuen Kontos, bis er die Liste ausblendet. */
 export async function FirstSteps({ user }: { user: User }) {
   const t = await getT();
   const steps = await firstSteps(user);
@@ -65,22 +66,9 @@ export async function FirstSteps({ user }: { user: User }) {
         <span className="text-sm text-muted">{t('{0} von {1} erledigt', steps.filter((s) => s.done).length, steps.length)}</span>
         <form action={hideFirstStepsAction} className="ml-auto"><Submit className="btn btn-sm" busy={t('Speichert …')}>{t('Ausblenden')}</Submit></form>
       </div>
+      {!next && <p className="notice-ok my-2" role="status">{t('Alles erledigt. Du kannst die Liste ausblenden.')}</p>}
       <ol className="rows">
-        {steps.map((s, i) => {
-          const { title, text, href, action } = describe(s, t);
-          return (
-            <li key={s.key} className="flex gap-3 py-3">
-              <span className={`step-mark ${s.done ? 'done' : ''}`} aria-hidden="true">{s.done ? '✓' : i + 1}</span>
-              <div className="min-w-0 flex-1 sm:flex sm:items-start sm:gap-4">
-                <div className="min-w-0 flex-1">
-                  <h3 className={s.done ? 'text-muted' : 'font-semibold'}>{title}{s.done && <span className="sr-only"> ({t('erledigt')})</span>}</h3>
-                  {!s.done && <p className="mt-0.5 text-sm text-muted">{text}</p>}
-                </div>
-                {!s.done && href && <a className={`${s === next ? 'btn-primary' : 'btn'} btn-sm mt-2 sm:mt-0`} href={href}>{action}</a>}
-              </div>
-            </li>
-          );
-        })}
+        {steps.map((s, i) => <StepRow key={s.key} step={s.key} number={i + 1} done={s.done} next={s === next} {...describe(s, t)} />)}
       </ol>
     </section>
   );

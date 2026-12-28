@@ -6,7 +6,7 @@ import { cookies, headers } from 'next/headers';
 import { getT } from './i18n.ts';
 import { isLang, pickLang, translator } from '../src/i18n.ts';
 import { acceptInvite, adminContacts, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setMails, setRegistration, unsubscribe } from '../src/auth.ts';
-import { hideFirstSteps } from '../src/first-steps.ts';
+import { hideFirstSteps, testStep } from '../src/first-steps.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
 import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
@@ -351,6 +351,19 @@ export async function setMailsAction(form: FormData) {
   const user = await requireUser();
   await setMails(user.id, field(form, 'on') === '1');
   refresh();
+}
+
+export type StepTest = { ok: boolean; text: string };
+
+export async function testStepAction(_: StepTest | undefined, form: FormData): Promise<StepTest> {
+  const [user, t] = [await requireUser(), await getT()];
+  try {
+    const result = await testStep(user, field(form, 'step'), t);
+    refresh();
+    return result;
+  } catch (err) {
+    return { ok: false, text: t(errorText(err)) };
+  }
 }
 
 export async function hideFirstStepsAction() {

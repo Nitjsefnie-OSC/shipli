@@ -48,8 +48,8 @@ export const EN: Record<string, string> = {
   'Du bist mit dem Passwort aus der Installation angemeldet. Es steht noch auf dem Server, auf dem du Shipli installiert hast.':
     'You are logged in with the password from the installation. It is still stored on the server where you installed Shipli.',
   'Shipli von aussen erreichbar machen': 'Make Shipli reachable from outside',
-  'Leite im Router TCP 80 und 443 an die Ingress-IP weiter. Das Zertifikat kommt danach von selbst.':
-    'Forward TCP 80 and 443 on your router to the ingress IP. The certificate follows by itself.',
+  'Im Router müssen die Ports 80 und 443 auf Shipli zeigen. Die genaue Adresse nennt dir „shipli status“ auf dem Proxmox-Host. Das Zertifikat für HTTPS kommt danach von selbst.':
+    'On your router, ports 80 and 443 have to point to Shipli. “shipli status” on the Proxmox host tells you the exact address. The certificate for HTTPS follows by itself.',
   'DNS von {0}:': 'DNS of {0}:',
   'GitHub verbinden': 'Connect GitHub',
   'Deine GitHub App ist erstellt. Installiere sie jetzt und wähle die Repos aus, die Shipli sehen darf.':
@@ -57,8 +57,8 @@ export const EN: Record<string, string> = {
   'Shipli legt bei GitHub eine App an, die nur dir gehört. Damit gehen private Repos, und jeder Push deployt von selbst.':
     'Shipli creates an app on GitHub that belongs only to you. It allows private repos, and every push deploys by itself.',
   'Erstes Projekt deployen': 'Deploy your first project',
-  'Name und Repo wählen, „Anlegen“, dann auf der Projektseite „Jetzt deployen“. Ein Dockerfile braucht es nicht, die App muss nur auf $PORT hören.':
-    'Choose a name and a repo, “Create”, then “Deploy now” on the project page. No Dockerfile needed, the app only has to listen on $PORT.',
+  'Trag unten einen Namen ein, wähle dein GitHub-Repo und klick auf „Anlegen“. Auf der Projektseite klickst du dann auf „Jetzt deployen“, und Shipli baut deine App und stellt sie online.':
+    'Enter a name below, choose your GitHub repo and click “Create”. On the project page you then click “Deploy now”, and Shipli builds your app and puts it online.',
   'Eigene Domain aufschalten': 'Add your own domain',
   'Im Projekt unter „Domains“ eintragen. Shipli zeigt dir die DNS-Einträge, prüft sie und holt das Zertifikat.':
     'Enter it in the project under “Domains”. Shipli shows you the DNS records, checks them and gets the certificate.',
@@ -71,6 +71,32 @@ export const EN: Record<string, string> = {
   'Ohne Ziel gibt es keine. Du brauchst einen S3-Bucket und trägst ihn auf dem Server ein.':
     'Without a target there are none. You need an S3 bucket and enter it on the server.',
   'Anleitung': 'Guide',
+
+  'Testen': 'Test',
+  'Testet …': 'Testing …',
+  '{0}: testen': '{0}: test',
+  'Alles erledigt. Du kannst die Liste ausblenden.': 'All done. You can hide the list.',
+  'Diesen Schritt gibt es nicht (mehr), lade die Seite neu': 'This step does not exist (any more), reload the page',
+  'Das Passwort aus der Installation gilt nicht mehr': 'The password from the installation no longer works',
+  'Das Passwort aus der Installation gilt noch': 'The password from the installation still works',
+  'Zertifikat ausgestellt, Shipli ist von aussen erreichbar': 'Certificate issued, Shipli is reachable from outside',
+  'DNS stimmt, aber das Zertifikat fehlt noch. Meist zeigt Port 80 im Router noch nicht auf Shipli. Direkt nach einer Änderung ein paar Minuten warten.':
+    'DNS is right, but the certificate is still missing. Usually port 80 does not reach Shipli. Right after a change, wait a few minutes.',
+  'Noch keine GitHub App erstellt': 'No GitHub App created yet',
+  'Die App ist erstellt, aber noch nicht installiert': 'The app is created but not installed yet',
+  'GitHub antwortet, freigegebene Repos: {0}': 'GitHub answers, repos Shipli can see: {0}',
+  'GitHub antwortet, aber es ist kein Repo freigegeben': 'GitHub answers, but no repo is shared with Shipli',
+  'Mindestens ein Projekt ist ausgerollt': 'At least one project is deployed',
+  'Noch kein Projekt angelegt': 'No project created yet',
+  'Der Deploy von {0} läuft noch': 'The deployment of {0} is still running',
+  'Der letzte Deploy von {0} ist gescheitert, im Log steht warum': 'The last deployment of {0} failed, the log says why',
+  '{0} ist angelegt, aber noch nie deployt': '{0} is created but was never deployed',
+  'Noch keine Domain eingetragen': 'No domain entered yet',
+  '{0} zeigt auf Shipli und hat ein Zertifikat': '{0} points to Shipli and has a certificate',
+  'Es gibt weitere Konten oder Einladungen': 'There are other accounts or invites',
+  'Noch niemand eingeladen': 'Nobody invited yet',
+  'Es ist kein Ziel eingerichtet': 'No target is set up',
+  'Alle Backups sind aktuell': 'All backups are up to date',
 
   // Projektliste
   'Was läuft gerade?': 'What is running right now?',
