@@ -185,8 +185,8 @@ export const EN: Record<string, string> = {
   'DEIN_TOKEN': 'YOUR_TOKEN',
   'ersetzen.': 'with your token.',
   'Im Agenten fragen, z. B. „Liste meine Shipli-Projekte“.': 'Ask the agent, e.g. “List my Shipli projects”.',
-  'Der Agent hat deine Rechte: Projekte anlegen, deployen, Logs lesen, Variablen setzen und Domains anhängen. Löschen geht nur hier in der Oberfläche. Werte von Variablen zeigt Shipli nie an. Ein Token gilt 90 Tage und lässt sich unter Konto widerrufen.':
-    'The agent has your permissions: create projects, deploy, read logs, set variables and attach domains. Deleting is only possible here in the interface. Shipli never shows the values of variables. A token is valid for 90 days and can be revoked under Account.',
+  'Der Agent hat deine Rechte: Projekte anlegen, deployen und zurückrollen, Logs lesen, Variablen setzen und Domains anhängen. Löschen geht nur hier in der Oberfläche. Werte von Variablen zeigt Shipli nie an. Ein Token gilt 90 Tage und lässt sich unter Konto widerrufen.':
+    'The agent has your permissions: create projects, deploy and roll back, read logs, set variables and attach domains. Deleting is only possible here in the interface. Shipli never shows the values of variables. A token is valid for 90 days and can be revoked under Account.',
   'Befehle': 'Commands',
   'Speichert den Token in ~/.claude.json.': 'Stores the token in ~/.claude.json.',
   'Codex liest den Token aus der Umgebungsvariable SHIPLI_TOKEN.': 'Codex reads the token from the environment variable SHIPLI_TOKEN.',
