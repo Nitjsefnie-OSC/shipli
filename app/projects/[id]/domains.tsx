@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useActionState, useEffect, useState } from 'react';
 import type { DomainState, Light } from '../../../src/domains.ts';
-import { deployAction, primaryDomainAction, removeDomainAction } from '../../actions.ts';
+import { deployAction, primaryDomainAction, removeDomainAction, testDomainAction, type StepTest } from '../../actions.ts';
 import { Submit } from '../../submit.tsx';
 import { useT } from '../../lang.tsx';
 
@@ -32,6 +32,20 @@ const reachLight = (d: DomainState, fails?: number): Light =>
   d.dns.state !== 'ok' || d.cert.state !== 'ok' ? { state: 'warten', text: 'wartet auf Zertifikat' }
     // erst der zweite Fehlschlag zählt: Traefik lädt ein neues Zertifikat erst nach ein paar Sekunden
     : REACH[fails === 0 ? 'ok' : fails === undefined || fails < 2 ? 'warten' : 'falsch'];
+
+/** Der Browser sitzt oft im selben Netz wie der Server, dieser Test nicht (src/outside.ts). */
+function OutsideTest({ projectId, domain }: { projectId: number; domain: DomainState }) {
+  const t = useT();
+  const [result, test] = useActionState<StepTest | undefined, FormData>(testDomainAction, undefined);
+  return (
+    <form action={test} className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <input type="hidden" name="projectId" value={projectId} />
+      <input type="hidden" name="domainId" value={domain.id} />
+      <Submit className="btn btn-sm" busy={t('Testet …')} aria-label={t('{0} von aussen testen', domain.name)}>{t('Von aussen testen')}</Submit>
+      <span role="status" className={`text-sm font-semibold [overflow-wrap:anywhere] ${result?.ok ? 'text-ok' : 'text-warn'}`}>{result && `${result.ok ? '✓' : '✗'} ${result.text}`}</span>
+    </form>
+  );
+}
 
 export function Domains({ projectId, deployed }: { projectId: number; deployed: boolean }) {
   const t = useT();
@@ -107,6 +121,7 @@ export function Domains({ projectId, deployed }: { projectId: number; deployed: 
             {reachLight(d, fails[d.id]).state === 'falsch' && (
               <p className="mt-2 text-sm text-muted">{t('Dein Browser bekommt über HTTPS keine Antwort, obwohl DNS und Zertifikat stimmen. Meist leitet die Firewall oder der Proxy vor Shipli Port 443 nicht weiter, das behebt der Betreiber. Bist du im selben Netz wie der Server, prüfe es übers Handynetz.')}</p>
             )}
+            {d.dns.state === 'ok' && d.cert.state === 'ok' && <OutsideTest projectId={projectId} domain={d} />}
             {d.dns.state !== 'ok' && (
               <p className="mt-2 text-sm text-muted">{t('Beim DNS-Anbieter eintragen:')} <code className="chip">{d.record.type} {d.name} → {d.record.value}</code>
                 {d.status === 'dns' && <> {t('und')} <code className="chip break-all">TXT {d.txt.name} → {d.txt.value}</code></>}</p>

@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS domains (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS domains_name ON domains (lower(name));
+-- letzter Test von aussen (src/outside.ts), der geklappt hat; NULL: noch keiner oder der letzte ging schief
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS reached_at timestamptz;
 -- Besitznachweis für eigene Domains: TXT _shipli.<domain> mit diesem Wert, erst dann gibt es ein Zertifikat
 ALTER TABLE users ADD COLUMN IF NOT EXISTS domain_token text NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', '');
 

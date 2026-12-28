@@ -48,8 +48,8 @@ export const EN: Record<string, string> = {
   'Du bist mit dem Passwort aus der Installation angemeldet. Es steht noch auf dem Server, auf dem du Shipli installiert hast.':
     'You are logged in with the password from the installation. It is still stored on the server where you installed Shipli.',
   'Shipli von aussen erreichbar machen': 'Make Shipli reachable from outside',
-  'Im Router müssen die Ports 80 und 443 auf Shipli zeigen. Die genaue Adresse nennt dir „shipli status“ auf dem Proxmox-Host. Das Zertifikat für HTTPS kommt danach von selbst.':
-    'On your router, ports 80 and 443 have to point to Shipli. “shipli status” on the Proxmox host tells you the exact address. The certificate for HTTPS follows by itself.',
+  'Im Router müssen die Ports 80 und 443 auf Shipli zeigen. Die genaue Adresse nennt dir „shipli status“ auf dem Proxmox-Host. Das Zertifikat für HTTPS kommt danach von selbst. „Testen“ ruft Shipli von Rechnern im Internet aus auf.':
+    'On your router, ports 80 and 443 have to point to Shipli. “shipli status” on the Proxmox host tells you the exact address. The certificate for HTTPS follows by itself. “Test” opens Shipli from computers on the internet.',
   'DNS von {0}:': 'DNS of {0}:',
   'GitHub verbinden': 'Connect GitHub',
   'Deine GitHub App ist erstellt. Installiere sie jetzt und wähle die Repos aus, die Shipli sehen darf.':
@@ -60,8 +60,8 @@ export const EN: Record<string, string> = {
   'Trag unten einen Namen ein, wähle dein GitHub-Repo und klick auf „Anlegen“. Auf der Projektseite klickst du dann auf „Jetzt deployen“, und Shipli baut deine App und stellt sie online.':
     'Enter a name below, choose your GitHub repo and click “Create”. On the project page you then click “Deploy now”, and Shipli builds your app and puts it online.',
   'Eigene Domain aufschalten': 'Add your own domain',
-  'Im Projekt unter „Domains“ eintragen. Shipli zeigt dir die DNS-Einträge, prüft sie und holt das Zertifikat.':
-    'Enter it in the project under “Domains”. Shipli shows you the DNS records, checks them and gets the certificate.',
+  'Im Projekt unter „Domains“ eintragen. Shipli zeigt dir die DNS-Einträge, prüft sie und holt das Zertifikat. „Testen“ ruft die Domain von Rechnern im Internet aus auf.':
+    'Enter it in the project under “Domains”. Shipli shows you the DNS records, checks them and gets the certificate. “Test” opens the domain from computers on the internet.',
   'Domains öffnen': 'Open domains',
   'Freunde einladen': 'Invite friends',
   'Jede Person bekommt ihren eigenen, abgetrennten Bereich mit Grenzen für CPU, RAM und Speicher.':
@@ -79,9 +79,32 @@ export const EN: Record<string, string> = {
   'Diesen Schritt gibt es nicht (mehr), lade die Seite neu': 'This step does not exist (any more), reload the page',
   'Das Passwort aus der Installation gilt nicht mehr': 'The password from the installation no longer works',
   'Das Passwort aus der Installation gilt noch': 'The password from the installation still works',
-  'Zertifikat ausgestellt, Shipli ist von aussen erreichbar': 'Certificate issued, Shipli is reachable from outside',
-  'DNS stimmt, aber das Zertifikat fehlt noch. Meist zeigt Port 80 im Router noch nicht auf Shipli. Direkt nach einer Änderung ein paar Minuten warten.':
-    'DNS is right, but the certificate is still missing. Usually port 80 does not reach Shipli. Right after a change, wait a few minutes.',
+  'Der Test von aussen ging gerade nicht (Globalping antwortet nicht). Versuch es später nochmals.':
+    'The test from outside did not work just now (Globalping does not answer). Try again later.',
+  'Zu viele Tests von aussen in der letzten Stunde. Versuch es später nochmals.':
+    'Too many tests from outside in the last hour. Try again later.',
+  'Von aussen ist Port 443 zu, Port 80 ist offen. Leite im Router auch 443 auf Shipli weiter.':
+    'From outside port 443 is closed, port 80 is open. Forward 443 to Shipli in the router as well.',
+  'Von aussen kommt niemand durch: Port 80 und 443 sind zu. Leite beide im Router auf Shipli weiter.':
+    'Nobody gets through from outside: ports 80 and 443 are closed. Forward both to Shipli in the router.',
+  'HTTPS geht von aussen, aber Port 80 ist zu. Ohne ihn lässt sich das Zertifikat nicht erneuern.':
+    'HTTPS works from outside, but port 80 is closed. Without it the certificate cannot be renewed.',
+  'Von aussen ist Port 80 zu, Port 443 ist offen. Ohne Port 80 gibt es kein Zertifikat.':
+    'From outside port 80 is closed, port 443 is open. Without port 80 there is no certificate.',
+  'Port 80 und 443 sind offen, aber das Zertifikat gilt noch nicht. Nach einer Änderung dauert das ein paar Minuten.':
+    'Ports 80 and 443 are open, but the certificate is not valid yet. After a change this takes a few minutes.',
+  'Unter {0} antwortet von aussen nicht Shipli (HTTP {1})':
+    'From outside something other than Shipli answers at {0} (HTTP {1})',
+  '{0} kommt bei Shipli an, aber dort läuft noch keine App (404)':
+    '{0} reaches Shipli, but no app is running there yet (404)',
+  '{0} ist von aussen erreichbar, aber die App antwortet mit Fehler {1}':
+    '{0} is reachable from outside, but the app answers with error {1}',
+  '{0} ist von aussen erreichbar (getestet aus {1})':
+    '{0} is reachable from outside (tested from {1})',
+  'Von aussen testen':
+    'Test from outside',
+  '{0} von aussen testen':
+    'Test {0} from outside',
   'Noch keine GitHub App erstellt': 'No GitHub App created yet',
   'Die App ist erstellt, aber noch nicht installiert': 'The app is created but not installed yet',
   'GitHub antwortet, freigegebene Repos: {0}': 'GitHub answers, repos Shipli can see: {0}',
@@ -92,7 +115,6 @@ export const EN: Record<string, string> = {
   'Der letzte Deploy von {0} ist gescheitert, im Log steht warum': 'The last deployment of {0} failed, the log says why',
   '{0} ist angelegt, aber noch nie deployt': '{0} is created but was never deployed',
   'Noch keine Domain eingetragen': 'No domain entered yet',
-  '{0} zeigt auf Shipli und hat ein Zertifikat': '{0} points to Shipli and has a certificate',
   'Es gibt weitere Konten oder Einladungen': 'There are other accounts or invites',
   'Noch niemand eingeladen': 'Nobody invited yet',
   'Es ist kein Ziel eingerichtet': 'No target is set up',
