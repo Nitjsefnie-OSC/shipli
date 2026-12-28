@@ -9,6 +9,7 @@ import { checkPassword, createPasswordReset, type User } from './auth.ts';
 import { checkStorage, countLostUploads, getLimits, registryRoom } from './limits.ts';
 import { allocatedMib, getDatabase, refreshDbPolicy } from './databases.ts';
 import { mailFailedDeploy } from './alarm.ts';
+import { refuseRestoring } from './restore-lock.ts';
 
 // Jede Abfrage filtert nach user_id: das ist die Grenze zwischen den Usern (bei Kubero fehlte genau das)
 
@@ -70,11 +71,12 @@ export async function createProject(user: User, name: string, repo: string, repl
   }
 }
 
-/** Ein laufender Build würde die App nach dem Löschen wieder anlegen. */
+/** Ein laufender Build oder ein Zurückholen würde die App nach dem Löschen wieder anlegen. */
 async function refuseBuilding(db: typeof sql | TransactionSql, userId: number, projectId: number | null = null): Promise<void> {
   const [building] = await db`SELECT 1 FROM deployments d JOIN projects p ON p.id = d.project_id
     WHERE p.user_id = ${userId} AND p.id = coalesce(${projectId}::int, p.id) AND d.status = 'building' AND d.alive_at > now() - interval '2 minutes'`;
   if (building) throw new Error('Es läuft noch ein Build, bitte warten bis er fertig ist');
+  await refuseRestoring(db, userId, projectId);
 }
 
 export async function deleteProject(user: User, projectId: number, confirm: string): Promise<void> {
@@ -136,7 +138,9 @@ export async function setSuspended(admin: User, userId: number, suspended: boole
   });
   console.log(`Konto ${user.name} ${suspended ? 'gesperrt' : 'entsperrt'} von ${admin.name}`);
   // erst die Sperre, dann die Apps: ein Deploy, der noch läuft, sieht sie am Ende und stoppt seine App selbst (runDeploy)
-  const projects = await sql<{ name: string; replicas: number }[]>`SELECT name, replicas FROM projects WHERE user_id = ${user.id} AND NOT stopped`;
+  const projects = await sql<{ name: string; replicas: number }[]>`SELECT name, replicas FROM projects p WHERE user_id = ${user.id} AND NOT stopped
+    -- wird gerade ein Backup zurückgeholt, startet der Dienst die App am Ende selbst
+    AND (${suspended} OR NOT EXISTS (SELECT 1 FROM restores WHERE project_id = p.id AND status IN ('waiting', 'running')))`;
   const results = await Promise.allSettled(projects.map((p) => scaleApp(user.name, p.name, suspended ? 0 : p.replicas)));
   const failed = projects.filter((_, i) => results[i].status === 'rejected').map((p) => p.name);
   if (failed.length) throw new Error(suspended
@@ -240,6 +244,8 @@ export async function startDeploy(user: User, projectId: number, sha?: string, d
       // FOR UPDATE: ein Wechsel des Branches (setBranch) kommt ganz davor oder ganz danach
       const [p] = await tx<{ branch: string | null }[]>`SELECT branch FROM projects WHERE id = ${projectId} AND user_id = ${user.id} FOR UPDATE`;
       if (!p) throw new Error('Projekt nicht gefunden');
+      // startRestore sperrt dieselbe Zeile; die Abfrage danach sieht dessen Eintrag
+      await refuseRestoring(tx, user.id, projectId).catch((err) => { throw Object.assign(err as Error, { building: true }); });
       if (from?.setting !== undefined && from.setting !== p.branch && from.branch !== p.branch) throw Object.assign(new Error('Das Projekt hat inzwischen einen anderen Branch'), { otherBranch: true });
       const name = from ? from.branch : p.branch;
       const [d] = await tx<{ id: number }[]>`INSERT INTO deployments (project_id, branch) VALUES (${projectId}, ${name}) RETURNING id`;
@@ -302,6 +308,7 @@ export async function rollbackTargets(user: User, projectId: number): Promise<nu
 export async function setStopped(user: User, projectId: number, stopped: boolean): Promise<void> {
   const project = await getProject(user.id, projectId);
   if (!project) throw new Error('Projekt nicht gefunden');
+  await refuseRestoring(sql, user.id, projectId);
   // zuerst im Cluster: schlägt das fehl, stimmt die Anzeige weiter
   if (!(await scaleApp(user.name, project.name, stopped ? 0 : project.replicas))) throw new Error('Das Projekt läuft noch nicht, zuerst deployen');
   await sql`UPDATE projects SET stopped = ${stopped} WHERE id = ${projectId} AND user_id = ${user.id}`;
@@ -319,6 +326,7 @@ export async function startPending(projectId: number, built?: string): Promise<S
     UPDATE projects p SET pending_sha = NULL, pending_branch = NULL
     FROM (SELECT id, pending_sha, pending_branch FROM projects WHERE id = ${projectId} AND pending_sha IS NOT NULL FOR UPDATE) alt, users u
     WHERE p.id = alt.id AND u.id = p.user_id AND NOT EXISTS (SELECT 1 FROM deployments WHERE project_id = p.id AND status = 'building')
+      AND NOT EXISTS (SELECT 1 FROM restores WHERE project_id = p.id AND status IN ('waiting', 'running'))
     RETURNING u.id, u.email, u.name, alt.pending_sha AS sha, alt.pending_branch AS branch, p.branch AS setting, p.stopped`;
   if (!p || p.stopped || p.sha === built) return undefined;
   const { sha, branch, setting, stopped: _, ...user } = p;
@@ -328,7 +336,7 @@ export async function startPending(projectId: number, built?: string): Promise<S
 }
 
 /**
- * Deploy für einen Push; läuft schon ein Build, merkt sich das Projekt den Commit und baut ihn danach. from.setting: der
+ * Deploy für einen Push; läuft schon ein Build oder ein Zurückholen, merkt sich das Projekt den Commit und baut ihn danach. from.setting: der
  * Branch des Projekts, zu dem der Push passte; wurde er inzwischen gewechselt, geschieht nichts.
  */
 async function deployPushed(user: User, projectId: number, sha: string, from: { branch: string | null; setting: string | null }): Promise<Started | undefined> {
@@ -344,10 +352,11 @@ async function deployPushed(user: User, projectId: number, sha: string, from: { 
   }
 }
 
-/** Gemerkte Pushes, deren Build mit seiner Replika starb; läuft mit der Messung (src/metrics.ts). */
+/** Gemerkte Pushes, deren Build mit seiner Replika starb oder die während eines Zurückholens kamen; läuft mit der Messung (src/metrics.ts). */
 export async function resumePending(): Promise<void> {
   const rows = await sql<{ id: number }[]>`SELECT id FROM projects p WHERE pending_sha IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM deployments WHERE project_id = p.id AND status = 'building')`;
+    AND NOT EXISTS (SELECT 1 FROM deployments WHERE project_id = p.id AND status = 'building')
+    AND NOT EXISTS (SELECT 1 FROM restores WHERE project_id = p.id AND status IN ('waiting', 'running'))`;
   for (const { id } of rows) {
     const next = await startPending(id);
     if (next) void next.run().catch((err) => console.warn(`Gemerkter Push für Projekt ${id}: ${(err as Error).message}`));

@@ -5,6 +5,7 @@ import { sql } from './db.ts';
 import { apply, appEnv, dbOf, defaultPod, deleteIfExists, labels, namespaceManifests, namespaceOf, quotaShortfall, validateEnvKey } from './deploy.ts';
 import { getLimits } from './limits.ts';
 import { getProject } from './projects.ts';
+import { refuseRestoring } from './restore-lock.ts';
 import type { User } from './auth.ts';
 
 // gepinnt wie die anderen Images; ein Wechsel startet die Instanzen nacheinander neu (CNPG macht das Update selbst)
@@ -189,6 +190,7 @@ export async function deleteDatabase(user: User, projectId: number, confirm: str
   if (confirm.trim() !== project.name) throw new Error(`Zum Löschen genau "${project.name}" eintippen`);
   const db = await getDatabase(user.id, projectId);
   if (!db) throw new Error('Dieses Projekt hat keine Datenbank');
+  await refuseRestoring(sql, user.id, projectId);
   const kc = kube();
   if (db.env_name) await patchAppEnv(kc, user.name, project.name, null);
   // zuerst im Cluster: schlägt das fehl, bleibt die Zeile und Löschen lässt sich wiederholen

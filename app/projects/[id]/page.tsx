@@ -20,13 +20,15 @@ import { DownloadDatabase } from './download.tsx';
 import { ImportDatabase } from './import.tsx';
 import { EnvImport } from './env-import.tsx';
 import { lastImport } from '../../../src/db-import.ts';
+import { Backups } from './backups.tsx';
+import { backupsEnabled, lastRestore, listBackups } from '../../../src/restore.ts';
 
 type Search = { error?: string; in?: string; value?: string; deployment?: string; saved?: string; tab?: string; pod?: string };
 
 const TABS = ['uebersicht', 'deployments', 'logs', 'domains', 'env', 'build', 'ordner', 'datenbank', 'loeschen'] as const;
 type Tab = (typeof TABS)[number];
 // Fehler (in=…) und Rückmeldungen (saved=…) der Formulare öffnen den Reiter, in dem das Formular steht
-const TAB_OF: Record<string, Tab> = { google: 'domains', 'google-weg': 'domains', branch: 'build' };
+const TAB_OF: Record<string, Tab> = { google: 'domains', 'google-weg': 'domains', branch: 'build', 'ordner-backup': 'ordner', 'datenbank-backup': 'datenbank' };
 
 export default async function ProjectPage(props: { params: Promise<{ id: string }>; searchParams: Promise<Search> }) {
   const t = await getT();
@@ -43,6 +45,8 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
   // Stand nur im Reiter abfragen, sonst kostet jede Seite einen Aufruf an die API
   const dbState = tab === 'datenbank' && db ? await databaseState(user.name, project.name).catch(() => undefined) : undefined;
   const lastDbImport = tab === 'datenbank' && db ? await lastImport(user.id, project.id) : undefined;
+  const kind = tab === 'datenbank' ? 'database' : tab === 'ordner' && project.replicas === 1 ? 'folder' : undefined;
+  const [backups, restore] = kind ? await Promise.all([listBackups(user.id, project.id, kind), lastRestore(user.id, project.id, kind)]) : [[], undefined];
   const rollback = tab === 'deployments' && deployments[0]?.status !== 'building' ? await rollbackTargets(user, project.id) : [];
   const github = tab === 'build' && !!(await githubApp(user.id))?.installation_id;
   // Hauptdomain erst zeigen, wenn ihr Zertifikat angelegt ist (vorher antwortet sie nicht über HTTPS)
@@ -380,6 +384,12 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
                 </>
               )}
             </section>
+          )}
+
+          {kind && (
+            <Backups key={kind} projectId={project.id} project={project.name} kind={kind} enabled={backupsEnabled()} exists={kind === 'folder' ? !!project.volume_mib : !!db}
+              backups={backups.map((b) => ({ source: b.source, at: b.at.toISOString(), kept: b.kept }))} initial={restore && { ...restore, at: restore.at.toISOString() }}
+              error={section === `${tab}-backup` ? error : undefined} />
           )}
 
           {tab === 'loeschen' && (

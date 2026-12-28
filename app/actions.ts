@@ -12,6 +12,7 @@ import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, 
 import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGoogleVerification, setPrimaryDomain, withWww } from '../src/domains.ts';
 import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
+import { isKind, startRestore } from '../src/restore.ts';
 import { usage } from '../src/metrics.ts';
 import { sendTestAlarm } from '../src/cluster-alarm.ts';
 import { notFound } from 'next/navigation';
@@ -287,6 +288,20 @@ export async function deleteDatabaseAction(form: FormData) {
     return withError(`/projects/${projectId}`, err, 'datenbank');
   }
   redirect(`/projects/${projectId}?saved=datenbank#datenbank`);
+}
+
+export async function restoreAction(form: FormData) {
+  const user = await requireUser();
+  const projectId = Number(field(form, 'projectId'));
+  const kind = field(form, 'kind');
+  const tab = kind === 'database' ? 'datenbank' : 'ordner';
+  try {
+    if (!isKind(kind)) throw new Error('Dieses Backup gibt es nicht mehr, wähle ein anderes');
+    await startRestore(user, projectId, kind, field(form, 'source'), field(form, 'confirm'));
+  } catch (err) {
+    return withError(`/projects/${projectId}`, err, `${tab}-backup`);
+  }
+  redirect(`/projects/${projectId}?tab=${tab}#backups`);
 }
 
 export async function unsetEnvAction(form: FormData) {

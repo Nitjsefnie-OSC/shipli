@@ -92,6 +92,132 @@ ${code}`], { encoding: 'utf8' }).stdout.trim();
   assert.match(bash('nodes=(10.0.80.20); check_ips 10.0.80.20'), /used twice/);
 });
 
+const backupConfig = { 'shipli.env': `${example}\nSHIPLI_BACKUP_TARGET=s3://shipli@garage/\nSHIPLI_BACKUP_ENDPOINT=http://10.0.5.10:3900\n`, 'backup-s3': 'AWS_ACCESS_KEY_ID=k\nAWS_SECRET_ACCESS_KEY=s\n', kubeconfig: '' };
+const dumpBackup = (volume: string, at: string, namespace = 'shipli-system', pvcName = 'shipli-db-dumps', state = 'Completed') => ({ metadata: { name: `b-${volume}` },
+  status: { state, url: `s3://x?backup=b-${volume}`, volumeName: volume, volumeSize: '1073741824', snapshotCreatedAt: at, labels: { KubernetesStatus: JSON.stringify({ namespace, pvcName }) } } });
+/** Attrappe für kubectl; phase: wie der Pod endet, der den Dump einspielt. */
+const restoreCluster = (phase = 'Succeeded') => ({
+  sleep: '',
+  kubectl: `case "$*" in
+  *"get pvc shipli-db-dumps"*) echo -n vol-neu ;;
+  *"get backups.longhorn.io"*) cat <<'JSON'
+${JSON.stringify({ items: [dumpBackup('vol-alt', '2026-12-01T10:00:05Z'), dumpBackup('vol-neu', '2026-12-02T10:00:05Z'), dumpBackup('vol-app', '2026-12-02T10:00:06Z', 'shipli-u-anna', 'blog-data'),
+    dumpBackup('vol-halb', '2026-12-02T11:00:05Z', 'shipli-system', 'shipli-db-dumps', 'Error'), { metadata: { name: 'b-leer' } }] })}
+JSON
+  ;;
+  *"SELECT count(*) FROM restores"*) echo 0 ;;
+  *"{.status.phase}"*) echo -n ${phase} ;;
+  *"{.status.restoreInitiated}"*) echo -n "true false detached unknown" ;;
+  *"{.spec.size}"*) echo -n 2147483648 ;;
+  *"-f -"*) sed 's/^/yaml /' >> "$(dirname "$0")/../calls" ;;
+esac`,
+});
+
+test('shipli restore shipli-db: Liste, Einspielen, und Shipli läuft danach in jedem Fall wieder', (t) => {
+  process.env.SHIPLI_YES = '1';
+  t.after(() => { delete process.env.SHIPLI_YES; });
+  const go = (phase: string, ...args: string[]) => run(t, 'install/restore.sh', backupConfig, restoreCluster(phase), ['shipli-db', ...args]);
+
+  const list = go('Succeeded');
+  assert.match(list.out, /^2026-12-02T10:00Z\tthis cluster\n2026-12-01T10:00Z\tearlier cluster\n/);
+  assert.ok(!/scale|yaml/.test(list.calls), list.calls);
+  assert.match(go('Succeeded', '2026-12-02T11:00Z').out, /no backup from/); // unvollständig
+  assert.match(go('Succeeded', 'latest').out, /no backup from/); // im neuen Cluster wäre das die leere Datenbank
+
+  const up = (calls: string) => {
+    const down = calls.indexOf('--replicas=0');
+    assert.ok(down > 0 && calls.indexOf('scale deploy/shipli --replicas=2', down) > down && calls.indexOf('scale deploy/zot-sync deploy/wiederherstellen --replicas=1', down) > down, calls);
+    assert.ok(calls.indexOf('"suspend":false') > calls.indexOf('"suspend":true'), calls);
+    assert.match(calls, /delete volumes\.longhorn\.io\/shipli-db-restore-\d+/);
+  };
+  const ok = go('Succeeded', '2026-12-01T10:00Z');
+  assert.match(ok.out, /The Shipli database is restored from 2026-12-01T10:00Z/);
+  up(ok.calls);
+  assert.match(ok.calls, /^yaml spec: \{ fromBackup: "s3:\/\/x\?backup=b-vol-alt", size: "1073741824"/m);
+  // das PV ist so gross wie das Volume wirklich, nicht wie das Backup
+  assert.match(ok.calls, /^yaml {3}capacity: \{ storage: "2147483648" \}/m);
+  assert.match(ok.calls, /^yaml {5}- \{ name: backup, persistentVolumeClaim: \{ claimName: shipli-db-restore \} \}/m);
+  assert.match(ok.calls, /node scripts\/seal\.ts/);
+
+  const failed = go('Failed', '2026-12-01T10:00Z');
+  assert.match(failed.out, /the database is unchanged/);
+  up(failed.calls);
+
+  const undo = go('Succeeded', 'undo');
+  assert.match(undo.out, /is restored\. Undo/);
+  assert.match(undo.calls, /^yaml {5}- \{ name: backup, emptyDir: \{\} \}/m);
+  assert.ok(!undo.calls.includes('kind: Volume\n'));
+});
+
+test('shipli restore <projekt>: Zeit und Art gehen unverändert an Shipli, ohne Backup-Ziel nichts', (t) => {
+  process.env.SHIPLI_YES = '1';
+  t.after(() => { delete process.env.SHIPLI_YES; });
+  const { calls } = run(t, 'install/restore.sh', backupConfig, restoreCluster(), ['anna/blog', 'folder', '2026-12-01T10:00Z']);
+  assert.match(calls, /^kubectl -n shipli-system exec deploy\/shipli -- node scripts\/restore\.ts anna\/blog folder 2026-12-01T10:00Z$/m);
+  assert.match(run(t, 'install/restore.sh', backupConfig, restoreCluster(), []).out, /usage: shipli restore list/);
+  const without = run(t, 'install/restore.sh', { 'shipli.env': example, kubeconfig: '' }, restoreCluster(), ['all']);
+  assert.match(without.out, /there are no backups/);
+  assert.equal(without.calls, '');
+});
+
+// das Skript aus dem Pod gegen ein echtes Postgres; in einer eigenen Datenbank, weil es alles darin löscht
+const pg = process.env.DATABASE_URL;
+const psql = (db: string, sql: string) => spawnSync('psql', ['-X', '-v', 'ON_ERROR_STOP=1', '-tAc', sql, db], { encoding: 'utf8' });
+const major = (s: string) => Number(/(\d+)/.exec(s)?.[1]);
+const pgSkip = !pg ? 'DATABASE_URL fehlt' : major(spawnSync('pg_dump', ['--version'], { encoding: 'utf8' }).stdout ?? '') < major(psql(pg, 'SHOW server_version').stdout ?? '') || !psql(pg, 'SELECT 1').stdout ? 'pg_dump fehlt oder ist älter als der Server'
+  : psql(pg, 'SELECT rolcreatedb AND rolcreaterole OR rolsuper FROM pg_roles WHERE rolname = current_user').stdout.trim() !== 't' && 'darf keine Datenbank samt User anlegen';
+
+test('Dump einspielen: alles oder nichts, der Stand davor bleibt als Dump', { skip: pgSkip }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'shipli-dump-'));
+  const name = `shipli_dump_${process.pid}`;
+  const url = new URL(pg!);
+  // wie im Cluster: der User besitzt die Datenbank und ist kein Superuser
+  assert.equal(psql(pg!, `CREATE ROLE ${name} LOGIN PASSWORD 'test'`).stderr, '');
+  assert.equal(psql(pg!, `CREATE DATABASE ${name} OWNER ${name}`).stderr, '');
+  Object.assign(url, { pathname: `/${name}`, username: name, password: 'test' });
+  t.after(() => { psql(pg!, `DROP DATABASE ${name} WITH (FORCE)`); psql(pg!, `DROP ROLE ${name}`); rmSync(dir, { recursive: true }); });
+  for (const d of ['backup', 'dumps', 'tmp']) mkdirSync(join(dir, d));
+  const yaml = readFileSync('install/db-restore.yaml', 'utf8');
+  const script = /- -ec\n +- \|\n([\s\S]*?)\n {6}resources:/.exec(yaml)![1].replace(/^ {10}/gm, '')
+    .replaceAll('$$', '$') // das macht Kubernetes in command
+    .replace(/\/(dumps|backup|tmp)(?=\/)/g, (_, d) => join(dir, d));
+  const pod = (files: string, more = {}) => spawnSync('sh', ['-ec', script], { encoding: 'utf8', env: { ...process.env, PGHOST: url.hostname, PGPORT: url.port, PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password), PGDATABASE: name, FILES: join(dir, files), WITHOUT_DUMP: '', ...more } });
+  const q = (sql: string) => psql(url.href, sql).stdout.trim();
+  const init = () => assert.equal(spawnSync('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-f', 'db/schema.sql', url.href], { encoding: 'utf8' }).status, 0);
+
+  init();
+  q("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'anna', 'x')");
+  q("INSERT INTO projects (user_id, name, repo) SELECT id, 'blog', 'r' FROM users");
+  q("INSERT INTO restores (project_id, kind, source, at) SELECT id, 'folder', 'b', now() FROM projects");
+  assert.equal(spawnSync('pg_dump', ['-Fc', '-f', join(dir, 'backup/shipli-20261201T0950Z.dump'), url.href]).status, 0);
+  writeFileSync(join(dir, 'backup/shipli-20261201T0850Z.dump'), 'älter und kaputt');
+
+  // danach kam etwas dazu, auch eine Tabelle, die der Dump nicht kennt und die auf eine von ihm zeigt
+  q("INSERT INTO users (email, name, password_hash) VALUES ('d@e.f', 'neu', 'x')");
+  q('CREATE TABLE spaeter (id int REFERENCES projects)');
+  const r = pod('backup/shipli-*.dump');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Dump: shipli-20261201T0950Z\.dump\nRestored: 1 users, 1 projects/);
+  assert.equal(q('SELECT string_agg(name, \',\') FROM users'), 'anna');
+  assert.equal(q("SELECT to_regclass('spaeter') IS NULL"), 't');
+  assert.equal(q('SELECT status FROM restores'), 'failed');
+  init(); // Shipli spielt beim Start sein Schema ein, und neue Zeilen bekommen die nächste Nummer
+  q("INSERT INTO projects (user_id, name, repo) SELECT id, 'zwei', 'r' FROM users");
+  assert.equal(q('SELECT count(*) FROM projects'), '2');
+
+  // zurück auf den Stand davor
+  const undo = pod('dumps/before-restore-*.dump');
+  assert.equal(undo.status, 0, undo.stderr);
+  assert.equal(q('SELECT string_agg(name, \',\' ORDER BY id) FROM users'), 'anna,neu');
+  assert.equal(readdirSync(join(dir, 'dumps')).length, 1);
+
+  // kaputter Dump: nichts ändert sich
+  writeFileSync(join(dir, 'backup/shipli-20261201T1050Z.dump'), 'kaputt');
+  assert.notEqual(pod('backup/shipli-*.dump').status, 0);
+  assert.equal(q('SELECT count(*) FROM users'), '2');
+  assert.match(pod('backup/nichts-*.dump').stderr, /no dump in this backup/);
+});
+
 // save() schreibt die Konfiguration nach jedem update neu, was in der Liste fehlt, ist danach weg
 test('Installer behält beim Speichern jede Einstellung aus der Vorlage', () => {
   const script = readFileSync('install/proxmox.sh', 'utf8');
@@ -106,7 +232,7 @@ test('Images und GitHub Actions stehen mit Prüfsumme da', () => {
   const read = (files: string[], pattern: RegExp) => files.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(pattern)].map((m) => `${f}: ${m[1]}`));
   const manifests = readdirSync('infra/manifests').map((f) => `infra/manifests/${f}`);
   const images = [
-    ...read([...manifests, 'infra/backup.yaml', 'infra/isolation-test.sh', 'deploy/shipli.yaml'], /^\s+(?:- )?image: (\S+)/gm),
+    ...read([...manifests, 'infra/backup.yaml', 'infra/isolation-test.sh', 'deploy/shipli.yaml', 'install/db-restore.yaml'], /^\s+(?:- )?image: (\S+)/gm),
     ...read(['Dockerfile'], /^FROM (\S+)/gm),
     ...read(['deploy/release.sh'], /(quay\.io\/\S+)/g),
   ].filter((i) => !i.endsWith('${SHIPLI_IMAGE}')); // das setzt infra/rollout.sh selbst auf den Digest
