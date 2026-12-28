@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { cookies, headers } from 'next/headers';
 import { getT } from './i18n.ts';
 import { isLang, pickLang, translator } from '../src/i18n.ts';
-import { acceptInvite, adminContacts, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setRegistration } from '../src/auth.ts';
+import { acceptInvite, adminContacts, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setMails, setRegistration, unsubscribe } from '../src/auth.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
 import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
@@ -345,6 +345,24 @@ export async function changePasswordAction(form: FormData) {
     return withError('/konto', err);
   }
   redirect('/konto?saved=pw');
+}
+
+/** on=1 schaltet ein, sonst aus */
+export async function setMailsAction(form: FormData) {
+  const user = await requireUser();
+  await setMails(user.id, field(form, 'on') === '1');
+  refresh();
+}
+
+export async function unsubscribeAction(form: FormData) {
+  const token = field(form, 'token');
+  const path = `/mails/${encodeURIComponent(token)}`;
+  try {
+    await unsubscribe(token);
+  } catch (err) {
+    return withError(path, err);
+  }
+  redirect(`${path}?done=1`);
 }
 
 export async function deleteAccountAction(form: FormData) {

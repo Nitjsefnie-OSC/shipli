@@ -249,3 +249,8 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS crash_mailed_at timestamptz;
 
 -- Sprache der Mails an den User: die, in der er Shipli zuletzt offen hatte (app/layout.tsx)
 ALTER TABLE users ADD COLUMN IF NOT EXISTS lang text NOT NULL DEFAULT 'en';
+
+-- Mails über gescheiterte Deploys und Abstürze (src/alarm.ts); mail_token steht im Link zum Abbestellen in jeder davon und
+-- kann sonst nichts, darum im Klartext
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mails boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mail_token text NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', '');

@@ -541,6 +541,16 @@ export const EN: Record<string, string> = {
   'Shipli: {0} stürzt immer wieder ab': 'Shipli: {0} keeps crashing',
   '{0}: {1}\n\nLog: {2}\n\nDiese Mail kommt höchstens einmal am Tag und nach einem neuen Deploy wieder.':
     '{0}: {1}\n\nLog: {2}\n\nThis mail comes at most once a day, and again after a new deployment.',
+  'Keine solchen Mails mehr: {0}': 'No more mails like this: {0}',
+  'Mails abbestellen': 'Unsubscribe',
+  'Shipli mailt dir dann nicht mehr, wenn ein Deploy scheitert oder eine App immer wieder abstürzt.': 'Shipli will no longer mail you when a deployment fails or an app keeps crashing.',
+  'Abbestellt. Unter „Konto“ lassen sich die Mails wieder einschalten.': 'Unsubscribed. You can turn the mails back on under “Account”.',
+  'Der Link ist ungültig': 'The link is not valid',
+  'Mails': 'Mails',
+  'Shipli mailt dir, wenn ein Deploy scheitert oder eine App immer wieder abstürzt.': 'Shipli mails you when a deployment fails or an app keeps crashing.',
+  'Ausgeschaltet. Ob ein Deploy scheitert oder eine App abstürzt, siehst du nur noch hier.': 'Turned off. You only see here whether a deployment fails or an app crashes.',
+  'Ausschalten': 'Turn off',
+  'Einschalten': 'Turn on',
 
   // Schritte im Build-Log
   'Registry-Instanz {0} nicht erreichbar, sie holt das Image später nach': 'Registry instance {0} not reachable, it will fetch the image later',

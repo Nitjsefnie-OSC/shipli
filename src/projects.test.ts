@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { KubeConfig } from '@kubernetes/client-node';
-import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, setUserLang, userByApiToken, userBySession, type User } from './auth.ts';
+import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, setMails, setUserLang, unsubscribe, userByApiToken, userBySession, type User } from './auth.ts';
 import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { watchCrashes } from './alarm.ts';
@@ -302,10 +302,15 @@ test('Gescheiterter Deploy: genau eine Mail an den Besitzer, höchstens fünf in
     });
     buildLog = (res) => void res.end('gebaut\n');
     assert.equal(lost.length, 1);
+    const [, token] = /Keine solchen Mails mehr: \S+\/mails\/(\w{32})/.exec(lost[0])!;
     assert.match(lost[0], /^Subject: Shipli: Deploy von mail fehlgeschlagen\r$/m);
 
     assert.equal((await mailed(async () => { for (let i = 0; i < 5; i++) await fail(); })).length, 3);
     await sql`DELETE FROM login_failures WHERE key = ${`mail:${u.email}`}`;
+    await assert.rejects(unsubscribe('erfunden'), /ungültig/);
+    await unsubscribe(token);
+    assert.deepEqual(await mailed(fail), [], 'abbestellt');
+    await setMails(u.id, true);
     // ein kaputter Mailserver hält keinen Deploy auf
     smtpDown = true;
     assert.deepEqual(await mailed(fail), []);
@@ -362,6 +367,7 @@ test('Abgestürzte App: eine Mail am Tag, nach einem neuen Deploy wieder', db, a
     for (const [off, on] of [
       [sql`UPDATE projects SET stopped = true WHERE id = ${id}`, sql`UPDATE projects SET stopped = false WHERE id = ${id}`],
       [sql`UPDATE users SET suspended_at = now() WHERE id = ${u.id}`, sql`UPDATE users SET suspended_at = NULL WHERE id = ${u.id}`],
+      [sql`UPDATE users SET mails = false WHERE id = ${u.id}`, sql`UPDATE users SET mails = true WHERE id = ${u.id}`],
       [sql`INSERT INTO deployments (project_id, status) VALUES (${id}, 'failed')`, sql`SELECT 1`],
     ]) {
       await again();
