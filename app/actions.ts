@@ -376,12 +376,16 @@ export async function deleteAccountAction(form: FormData) {
   redirect('/login?deleted=1');
 }
 
+const limitsOf = (form: FormData) => {
+  const num = (name: string, factor: number) => Math.round(Number(field(form, name).replace(',', '.')) * factor);
+  return { cpu_limit: num('cpu', 1000), memory_limit: num('memory', 1024), storage_limit: num('storage', 1024), max_projects: num('projects', 1), volume_limit: num('volume', 1024) };
+};
+
 export async function setLimitsAction(form: FormData) {
   const admin = await requireUser();
   if (!admin.is_admin) notFound();
   const userId = Number(field(form, 'userId'));
-  const num = (name: string, factor: number) => Math.round(Number(field(form, name).replace(',', '.')) * factor);
-  const limits = { cpu_limit: num('cpu', 1000), memory_limit: num('memory', 1024), storage_limit: num('storage', 1024), max_projects: num('projects', 1), volume_limit: num('volume', 1024) };
+  const limits = limitsOf(form);
   let warn = '';
   try {
     await setLimits(userId, limits);
@@ -472,7 +476,7 @@ export async function approveRequestAction(_prev: InviteState, form: FormData): 
   if (!admin.is_admin) notFound();
   let request: Awaited<ReturnType<typeof approveInviteRequest>>;
   try {
-    request = await approveInviteRequest(Number(field(form, 'requestId')));
+    request = await approveInviteRequest(Number(field(form, 'requestId')), limitsOf(form));
   } catch (err) {
     return { error: (err as Error).message };
   }

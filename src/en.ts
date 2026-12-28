@@ -210,8 +210,8 @@ export const EN: Record<string, string> = {
   'Alle, nach Bestätigung per E-Mail': 'Everyone, after confirming by email',
   '(SHIPLI_SMTP_URL fehlt)': '(SHIPLI_SMTP_URL is missing)',
   'Alle, sofort ohne Bestätigung': 'Everyone, without confirmation',
-  'Neue Konten bekommen die Standardgrenzen (1 Kern, 2 GB RAM, 3 Projekte) und dürfen sofort Code bauen und laufen lassen.':
-    'New accounts get the default limits (1 core, 2 GB RAM, 3 projects) and can build and run code right away.',
+  'Neue Konten bekommen die Standardgrenzen (1 Kern, 2 GB RAM, 3 Projekte), bei einer Anfrage wählst du sie beim Freigeben. Alle dürfen sofort Code bauen und laufen lassen.':
+    'New accounts get the default limits (1 core, 2 GB RAM, 3 projects); for a request you choose them when you approve it. All of them can build and run code right away.',
   'seit': 'since',
   'Ordner und DBs (zugeteilt)': 'Folders and DBs (allocated)',
   'Bandbreite diesen Monat': 'Bandwidth this month',

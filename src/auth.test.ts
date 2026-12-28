@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { acceptInvite, approveInviteRequest, changePassword, checkPassword, clientIp, createApiToken, createFirstAdmin, createInvite, getRegistration, hashPassword, inviteByToken, listInviteRequests, login, register, rejectInviteRequest, requestPasswordReset, resetByToken, resetPassword, setRegistration, userByApiToken, userBySession, verifyPassword } from './auth.ts';
 import { concurrentBuilds, createProject, deploysAhead, failStaleDeploys, getDeployment, getProject, listProjects, startDeploy, startDeploysForPush, startPending } from './projects.ts';
+import { DEFAULT_LIMITS, getLimits } from './limits.ts';
 import { sql } from './db.ts';
 
 const db = { skip: !process.env.DATABASE_URL && 'DATABASE_URL fehlt' };
@@ -22,6 +23,10 @@ async function newUser(tag: string) {
   const session = await acceptInvite(await createInvite(`${name}@example.com`, name), 'langes-passwort');
   return (await userBySession(session))!;
 }
+
+test('Einladung ohne eigene Grenzen: die Standardwerte aus dem Schema', db, async () => {
+  assert.deepEqual({ ...(await getLimits((await newUser('grenzen')).id)) }, DEFAULT_LIMITS);
+});
 
 test('Erster Admin nur, solange es keinen User gibt', db, async () => {
   await newUser('vorher');
@@ -424,16 +429,21 @@ test('Einladung anfragen: Konto erst nach der Freigabe', db, async () => {
     assert.equal(await find(`${name}-2`), undefined);
     await assert.rejects(register({ ...input, message: 'x'.repeat(501) }, '192.0.2.10'), /höchstens/);
 
-    const { token, email } = await approveInviteRequest(open!.id);
+    // unsinnige Grenzen lassen die Anfrage stehen
+    await assert.rejects(approveInviteRequest(open!.id, { ...DEFAULT_LIMITS, memory_limit: Number.NaN }), /memory_limit/);
+    const limits = { cpu_limit: 500, memory_limit: 1024, storage_limit: 2048, max_projects: 1, volume_limit: 0 };
+    const { token, email } = await approveInviteRequest(open!.id, limits);
     assert.equal(email, `${name}@example.com`);
-    await assert.rejects(approveInviteRequest(open!.id), /nicht mehr da/);
-    assert.equal((await userBySession(await acceptInvite(token, 'langes-passwort')))?.is_admin, false);
+    await assert.rejects(approveInviteRequest(open!.id, limits), /nicht mehr da/);
+    const user = await userBySession(await acceptInvite(token, 'langes-passwort'));
+    assert.equal(user?.is_admin, false);
+    assert.deepEqual({ ...(await getLimits(user!.id)) }, limits);
 
     // vergebener Name wird gesagt, eine E-Mail mit Konto nicht; die Freigabe scheitert und lässt die Anfrage stehen
     await assert.rejects(register(input, '192.0.2.11'), /vergeben/);
     assert.deepEqual(await register({ ...input, name: `${name}-3` }, '192.0.2.11'), { requested: true });
     const second = (await find(`${name}-3`))!;
-    await assert.rejects(approveInviteRequest(second.id), /vergeben/);
+    await assert.rejects(approveInviteRequest(second.id, limits), /vergeben/);
     assert.ok(await find(`${name}-3`));
     await rejectInviteRequest(second.id);
     assert.equal(await find(`${name}-3`), undefined);

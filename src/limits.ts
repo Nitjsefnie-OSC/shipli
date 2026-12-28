@@ -5,6 +5,9 @@ import { apply, labels, namespaceOf, registryBytes } from './deploy.ts';
 /** Grenzen eines Users: CPU in Millicores (garantiert, kurz bis 4×), RAM und Speicher in MiB. */
 export type Limits = { cpu_limit: number; memory_limit: number; storage_limit: number; max_projects: number; volume_limit: number };
 
+/** Wie die DEFAULTs der Spalten in db/schema.sql. */
+export const DEFAULT_LIMITS: Limits = { cpu_limit: 1000, memory_limit: 2048, storage_limit: 5120, max_projects: 3, volume_limit: 1024 };
+
 const RANGES: Record<keyof Limits, [number, number]> = {
   cpu_limit: [100, 16_000],
   memory_limit: [128, 65_536],
