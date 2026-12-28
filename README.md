@@ -113,7 +113,7 @@ New clusters encrypt Kubernetes secrets in etcd. A cluster installed before Dece
 
 ### Mail
 
-With an SMTP server Shipli sends invites, links for a forgotten password, a mail to the owner when a deploy fails or an app keeps crashing, and an alarm to the admins when a backup is missing. Create this secret and restart Shipli:
+With an SMTP server Shipli sends invites, links for a forgotten password, a mail to the owner when a deploy fails or an app keeps crashing, and an alarm to the admins when a backup is missing. Owners can turn their mails off under "Account" or with the link in each mail. Create this secret and restart Shipli:
 
 ```sh
 kubectl -n shipli-system create secret generic shipli-smtp \

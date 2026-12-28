@@ -1,6 +1,7 @@
 import { githubApp } from '../../src/github.ts';
 import { listApiTokens } from '../../src/auth.ts';
-import { changePasswordAction, deleteAccountAction, revokeTokenAction } from '../actions.ts';
+import { mailReady } from '../../src/mail.ts';
+import { changePasswordAction, deleteAccountAction, revokeTokenAction, setMailsAction } from '../actions.ts';
 import { TokenForm } from './token-form.tsx';
 import { requireUser } from '../session.ts';
 import { ErrorBox } from '../error-box.tsx';
@@ -72,7 +73,20 @@ export default async function Konto({ searchParams }: { searchParams: Promise<{ 
         <TokenForm url={process.env.SHIPLI_APP_URL ?? 'http://localhost:3000'} />
       </section>
 
-      <section {...card(4)}>
+      {mailReady() && (
+        <section {...card(4)} id="mails">
+          <h2 className="label mb-1">{t('Mails')}</h2>
+          <form action={setMailsAction} className="flex flex-wrap items-center gap-x-4 gap-y-3 text-sm">
+            <p className="min-w-60 flex-1 text-muted">
+              {user.mails ? t('Shipli mailt dir, wenn ein Deploy scheitert oder eine App immer wieder abstürzt.') : t('Ausgeschaltet. Ob ein Deploy scheitert oder eine App abstürzt, siehst du nur noch hier.')}
+            </p>
+            <input type="hidden" name="on" value={user.mails ? '' : '1'} />
+            <Submit className="btn btn-sm" busy={t('Speichert …')}>{user.mails ? t('Ausschalten') : t('Einschalten')}</Submit>
+          </form>
+        </section>
+      )}
+
+      <section {...card(5)}>
         <h2 className="label mb-1">{t('Konto löschen')}</h2>
         <p className="mb-4 text-sm text-muted">
           {t('Löscht alle deine Projekte mit Apps, Domains und Zertifikaten, Variablen und Verlauf, dazu dein Konto. Lässt sich nicht rückgängig machen.')}

@@ -13,7 +13,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_EMAIL = 254; // längere gibt es nicht (RFC 5321), und EMAIL braucht auf langem Text quadratisch lang
 const MIN_PASSWORD = 10;
 
-export type User = { id: number; email: string; name: string; is_admin?: boolean; lang?: string };
+export type User = { id: number; email: string; name: string; is_admin?: boolean; lang?: string; mails?: boolean };
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
@@ -35,7 +35,7 @@ export async function createSession(userId: number): Promise<string> {
 
 export async function userBySession(token: string): Promise<User | undefined> {
   const [user] = await sql<User[]>`
-    SELECT u.id, u.email, u.name, u.is_admin, u.lang FROM sessions s JOIN users u ON u.id = s.user_id
+    SELECT u.id, u.email, u.name, u.is_admin, u.lang, u.mails FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ${sha256(token)} AND s.expires_at > now() AND u.suspended_at IS NULL`;
   return user;
 }
@@ -43,6 +43,16 @@ export async function userBySession(token: string): Promise<User | undefined> {
 /** Sprache für Mails, die ohne sein Zutun kommen; seine Oberfläche richtet sich weiter nach Cookie und Browser. */
 export async function setUserLang(userId: number, lang: Lang): Promise<void> {
   await sql`UPDATE users SET lang = ${lang} WHERE id = ${userId}`;
+}
+
+export async function setMails(userId: number, on: boolean): Promise<void> {
+  await sql`UPDATE users SET mails = ${on} WHERE id = ${userId}`;
+}
+
+/** Über den Link aus einer Mail, ohne Login. */
+export async function unsubscribe(token: string): Promise<void> {
+  const [u] = await sql`UPDATE users SET mails = false WHERE mail_token = ${token} RETURNING id`;
+  if (!u) throw new Error('Der Link ist ungültig');
 }
 
 export async function deleteSession(token: string): Promise<void> {
