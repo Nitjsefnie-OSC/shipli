@@ -1,0 +1,70 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Schlägt Updates als PR vor, montags früh. Nichts wird automatisch gemergt. Sicherheitslücken in npm meldet Dependabot sofort, darum hier aus.",
+  "extends": ["config:recommended", ":semanticCommitsDisabled"],
+  "timezone": "Europe/Zurich",
+  "schedule": ["* 0-6 * * 1"],
+  "vulnerabilityAlerts": { "enabled": false },
+  "kubernetes": { "managerFilePatterns": ["/^infra/.+\\.yaml$/"] },
+  "customManagers": [
+    {
+      "description": "Images mit Prüfsumme in Code und Skripten",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/.+\\.ts$/", "/^(deploy|infra|scripts)/.+\\.sh$/"],
+      "matchStrings": ["(?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Postgres der Projekt-Datenbanken",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/databases\\.ts$/"],
+      "matchStrings": ["DB_IMAGE = '(?<depName>[^:']+):(?<currentValue>[^'@]+)'"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Railpack selbst, Version und Prüfsumme des Archivs zusammen",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/deploy\\.ts$/"],
+      "matchStrings": ["railpackVersion: '(?<currentValue>[^']+)',[\\s\\S]*?railpackSha256: '(?<currentDigest>[a-f0-9]{64})'"],
+      "depNameTemplate": "railwayapp/railpack",
+      "datasourceTemplate": "github-release-attachments"
+    },
+    {
+      "description": "HelmChart-Objekte von k3s",
+      "customType": "regex",
+      "managerFilePatterns": ["/^infra/manifests/.+\\.yaml$/"],
+      "matchStrings": ["repo: (?<registryUrl>https://\\S+)\\n\\s+chart: (?<depName>\\S+)\\n\\s+version: (?<currentValue>\\S+)"],
+      "datasourceTemplate": "helm"
+    },
+    {
+      "description": "k3s",
+      "customType": "regex",
+      "managerFilePatterns": ["/^infra/k3s-node\\.sh$/"],
+      "matchStrings": ["K3S_VERSION=(?<currentValue>v\\S+)"],
+      "depNameTemplate": "k3s-io/k3s",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Kleine npm-Updates zusammen, erst nach 7 Tagen: gekaperte Pakete fallen meist vorher auf",
+      "matchDatasources": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "npm"
+    },
+    { "matchDatasources": ["npm"], "minimumReleaseAge": "7 days" },
+    { "matchManagers": ["github-actions"], "groupName": "GitHub Actions" },
+    {
+      "description": "Archiv und Frontend müssen dieselbe Version haben",
+      "matchPackageNames": ["railwayapp/railpack", "ghcr.io/railwayapp/railpack-frontend"],
+      "groupName": "Railpack"
+    },
+    {
+      "description": "Grosse Sprünge und alles, was danach von Hand auf die Nodes muss (infra/manifests-sync.sh): erst nach Klick im Dependency Dashboard",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    { "matchFileNames": ["infra/manifests/**", "infra/backup.yaml", "infra/k3s-node.sh"], "dependencyDashboardApproval": true }
+  ]
+}
