@@ -35,7 +35,7 @@ secret() { [ -s "$state/$1" ] || (umask 077; openssl rand -hex 24 > "$state/$1")
 # kubectl: lokal, wenn KUBECONFIG gesetzt ist (Entwickler), sonst per SSH auf der ersten Node (Proxmox-Host)
 k() {
   if [ -n "${KUBECONFIG:-}" ]; then kubectl "$@"
-  else ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$first" "sudo k3s kubectl $(printf '%q ' "$@")"; fi
+  else ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "ubuntu@$first" "sudo k3s kubectl $(printf '%q ' "$@")"; fi
 }
 # Tag -> Digest für Images von ghcr.io: k3s holt ein vorhandenes Tag (main, latest) sonst nie neu
 pin() {
