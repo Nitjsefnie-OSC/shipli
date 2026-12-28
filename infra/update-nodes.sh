@@ -244,11 +244,17 @@ $trouble"
       wait_builds
     fi
     if [ "$count" -gt 1 ]; then
-      out=$(only_copy "$name")
+      # abgelöste Volumes kopiert Longhorn von sich aus nach (offlineReplicaRebuilding), nach add-node dauert das ein paar Minuten
+      for t in $(seq 0 60); do
+        out=$(only_copy "$name")
+        [ -n "$out" ] || break
+        [ "$t" != 0 ] || echo "Waiting until Longhorn has copied these volumes to another node (up to 15 min):
+$out"
+        [ "$t" = 60 ] || sleep 15
+      done
       [ -z "$out" ] || die "$name has the only good copy of these volumes, so it cannot be emptied:
 $out
-Volumes that are not attached do not copy themselves to the other nodes. Turn that on for each one, wait a few minutes and try again:
-  kubectl -n longhorn-system patch volumes.longhorn.io <volume> --type merge -p '{\"spec\":{\"offlineRebuilding\":\"enabled\"}}'"
+Look at them in Longhorn: kubectl -n longhorn-system get replicas.longhorn.io"
     fi
     # auf einer anderen Node, damit er eine kaputte überlebt. Läuft k3s auf der einzigen VM nicht, gibt es den vom ersten Anlauf
     if [ "$count" -gt 1 ] || [ $fresh = 1 ] || [ "$ready" = True ]; then
