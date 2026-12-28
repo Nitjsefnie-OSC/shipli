@@ -255,5 +255,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS lang text NOT NULL DEFAULT 'en';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mails boolean NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mail_token text NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', '');
 
+-- Checkliste „Erste Schritte“ auf der Startseite (src/first-steps.ts): Konten von vorher bekommen sie nicht mehr, neue schon
+ALTER TABLE users ADD COLUMN IF NOT EXISTS steps_hidden boolean NOT NULL DEFAULT true;
+ALTER TABLE users ALTER COLUMN steps_hidden SET DEFAULT false;
+
 -- Grenzen, die der Admin beim Freigeben einer Anfrage wählt (Spalten *_limit und max_projects von users); NULL: Standard
 ALTER TABLE invites ADD COLUMN IF NOT EXISTS limits jsonb;

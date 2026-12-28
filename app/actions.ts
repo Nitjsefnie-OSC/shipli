@@ -6,6 +6,7 @@ import { cookies, headers } from 'next/headers';
 import { getT } from './i18n.ts';
 import { isLang, pickLang, translator } from '../src/i18n.ts';
 import { acceptInvite, adminContacts, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setMails, setRegistration, unsubscribe } from '../src/auth.ts';
+import { hideFirstSteps } from '../src/first-steps.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
 import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
@@ -349,6 +350,11 @@ export async function changePasswordAction(form: FormData) {
 export async function setMailsAction(form: FormData) {
   const user = await requireUser();
   await setMails(user.id, field(form, 'on') === '1');
+  refresh();
+}
+
+export async function hideFirstStepsAction() {
+  await hideFirstSteps((await requireUser()).id);
   refresh();
 }
 

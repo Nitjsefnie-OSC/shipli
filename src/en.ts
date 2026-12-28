@@ -39,6 +39,39 @@ export const EN: Record<string, string> = {
   'Diese Seite gibt es nicht (mehr).': 'This page does not exist (any more).',
   'Zur Übersicht': 'Back to the overview',
 
+  // Erste Schritte
+  'Erste Schritte': 'First steps',
+  '{0} von {1} erledigt': '{0} of {1} done',
+  'erledigt': 'done',
+  'Ausblenden': 'Hide',
+  'Eigenes Passwort setzen': 'Set your own password',
+  'Du bist mit dem Passwort aus der Installation angemeldet. Es steht noch auf dem Server, auf dem du Shipli installiert hast.':
+    'You are logged in with the password from the installation. It is still stored on the server where you installed Shipli.',
+  'Shipli von aussen erreichbar machen': 'Make Shipli reachable from outside',
+  'Leite im Router TCP 80 und 443 an die Ingress-IP weiter. Das Zertifikat kommt danach von selbst.':
+    'Forward TCP 80 and 443 on your router to the ingress IP. The certificate follows by itself.',
+  'DNS von {0}:': 'DNS of {0}:',
+  'GitHub verbinden': 'Connect GitHub',
+  'Deine GitHub App ist erstellt. Installiere sie jetzt und wähle die Repos aus, die Shipli sehen darf.':
+    'Your GitHub App is created. Install it now and choose the repos Shipli may see.',
+  'Shipli legt bei GitHub eine App an, die nur dir gehört. Damit gehen private Repos, und jeder Push deployt von selbst.':
+    'Shipli creates an app on GitHub that belongs only to you. It allows private repos, and every push deploys by itself.',
+  'Erstes Projekt deployen': 'Deploy your first project',
+  'Name und Repo wählen, „Anlegen“, dann auf der Projektseite „Jetzt deployen“. Ein Dockerfile braucht es nicht, die App muss nur auf $PORT hören.':
+    'Choose a name and a repo, “Create”, then “Deploy now” on the project page. No Dockerfile needed, the app only has to listen on $PORT.',
+  'Eigene Domain aufschalten': 'Add your own domain',
+  'Im Projekt unter „Domains“ eintragen. Shipli zeigt dir die DNS-Einträge, prüft sie und holt das Zertifikat.':
+    'Enter it in the project under “Domains”. Shipli shows you the DNS records, checks them and gets the certificate.',
+  'Domains öffnen': 'Open domains',
+  'Freunde einladen': 'Invite friends',
+  'Jede Person bekommt ihren eigenen, abgetrennten Bereich mit Grenzen für CPU, RAM und Speicher.':
+    'Everyone gets their own separate area with limits for CPU, RAM and storage.',
+  'Einladen': 'Invite',
+  'Backups einschalten': 'Turn on backups',
+  'Ohne Ziel gibt es keine. Du brauchst einen S3-Bucket und trägst ihn auf dem Server ein.':
+    'Without a target there are none. You need an S3 bucket and enter it on the server.',
+  'Anleitung': 'Guide',
+
   // Projektliste
   'Was läuft gerade?': 'What is running right now?',
   'Noch keine Projekte. Leg unten dein erstes an.': 'No projects yet. Create your first one below.',
@@ -222,7 +255,6 @@ export const EN: Record<string, string> = {
     'For folders and databases together. Takes three times as much in the cluster (one copy per node), a database in cluster mode six times',
   'Ordner + DB (GB)': 'Folders + DB (GB)',
   'Grenzen speichern': 'Save limits',
-  'Einladen': 'Invite',
   'Link erzeugen': 'Create link',
   'Link 7 Tage gültig und nur einmal einlösbar. Schick ihn der Person selbst, Shipli verschickt keine Mails.': 'The link is valid for 7 days and works once. Send it to the person yourself, Shipli does not email it.',
   '{0} schon jetzt über der neuen Grenze. Laufende Apps bleiben, der nächste Deploy scheitert.': '{0} already above the new limit. Running apps stay up, the next deploy will fail.',
