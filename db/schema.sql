@@ -243,3 +243,6 @@ CREATE TABLE IF NOT EXISTS password_resets (
 -- Digest des Images, mit dem der Deploy die App gestartet hat; Zurückrollen startet genau dieses. NULL: gescheitert oder
 -- von vor dem 28.12.2026
 ALTER TABLE deployments ADD COLUMN IF NOT EXISTS digest text;
+
+-- wann der Besitzer zuletzt erfuhr, dass die App immer wieder abstürzt (src/alarm.ts); ein geglückter Deploy leert es
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS crash_mailed_at timestamptz;

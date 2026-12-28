@@ -60,7 +60,7 @@ async function blocked(key: string, max: number, now: number): Promise<boolean> 
  * Zählt den Versuch, bevor er geprüft wird: sonst kämen gleichzeitige Anfragen alle an der Sperre vorbei, weil noch
  * keine von ihnen gezählt ist. undefined: gesperrt; sonst eine Funktion, die den Versuch wieder streicht.
  */
-async function countAttempt(limits: [key: string, max: number][], now: number): Promise<(() => Promise<void>) | undefined> {
+export async function countAttempt(limits: [key: string, max: number][], now: number): Promise<(() => Promise<void>) | undefined> {
   const rows = await sql<{ id: string }[]>`INSERT INTO login_failures ${sql(limits.map(([key]) => ({ key, at: new Date(now) })))} RETURNING id`;
   const undo = async () => { await sql`DELETE FROM login_failures WHERE id IN ${sql(rows.map((r) => r.id))}`; };
   for (const [key, max] of limits) {
