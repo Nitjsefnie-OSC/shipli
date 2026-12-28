@@ -11,6 +11,7 @@ import { Submit } from './submit.tsx';
 import { getT } from './i18n.ts';
 import { BackupNotice } from './backup-notice.tsx';
 import { LangProvider, LangSwitch } from './lang.tsx';
+import { Version } from './version.tsx';
 
 // next/font lädt die Schriften beim Build, zur Laufzeit geht keine Anfrage an Google
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display-face', weight: ['500', '700', '800'] });
@@ -52,7 +53,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             </header>
             {user.is_admin && <BackupNotice />}
             {children}
-            <footer className="mt-10"><LangSwitch /></footer>
+            <footer className="mt-10"><LangSwitch /><Version admin={!!user.is_admin} /></footer>
           </div>
         ) : children}
         </LangProvider>
