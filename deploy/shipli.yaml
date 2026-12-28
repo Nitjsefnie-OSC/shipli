@@ -58,17 +58,20 @@ rules:
   - apiGroups: [traefik.io]
     resources: [ingressroutes, middlewares]
     verbs: [get, create, patch, delete]
+  # list: der Alarm (src/cluster-alarm.ts) sucht über alle User nach Zertifikaten, die nicht erneuert werden. Darin steht
+  # kein Schlüssel, der liegt in einem Secret
   - apiGroups: [cert-manager.io]
     resources: [certificates]
-    verbs: [get, create, patch, delete]
+    verbs: [get, list, create, patch, delete]
   # Google-Bestätigung: Service ohne Selector im User-Namespace zeigt auf die ClusterIP von Shipli
   - apiGroups: [discovery.k8s.io]
     resources: [endpointslices]
     verbs: [create, patch]
   # Datenbanken pro Projekt (Phase 9); die Policy unten lässt sie nur in shipli-u-* zu
+  # list: der Alarm (src/cluster-alarm.ts) prüft alle, auch shipli-db. Passwörter stehen nicht darin
   - apiGroups: [postgresql.cnpg.io]
     resources: [clusters]
-    verbs: [get, create, patch, delete]
+    verbs: [get, list, create, patch, delete]
   # Messung: Shipli fragt die Kubelets direkt; bewusst nicht nodes/proxy, das erlaubt exec in jeden Pod
   - apiGroups: [""]
     resources: [nodes]
@@ -134,7 +137,8 @@ metadata:
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: shipli-backup-stand }
 subjects: [{ kind: ServiceAccount, name: shipli, namespace: shipli-system }]
 ---
-# Zustand der Volumes lesen: ein Deploy meldet damit einen ausgefallenen Ordner, der Backup-Wächter fehlende Backups
+# Zustand der Volumes lesen: ein Deploy meldet damit einen ausgefallenen Ordner, der Alarm (src/cluster-alarm.ts) fehlende
+# Kopien, der Backup-Wächter fehlende Backups
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -152,6 +156,25 @@ roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: shipli-volumes
 subjects:
   - { kind: ServiceAccount, name: shipli, namespace: shipli-system }
   - { kind: ServiceAccount, name: backup-waechter, namespace: shipli-system }
+---
+# Alarm zum Platz (src/cluster-alarm.ts), nur lesen: Platten der Nodes von Longhorn und die zwei Einstellungen, nach denen
+# Longhorn entscheidet, ob ein Volume noch Platz hat
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shipli-longhorn-platz
+  namespace: longhorn-system
+rules:
+  - { apiGroups: [longhorn.io], resources: [nodes], verbs: [list] }
+  - { apiGroups: [longhorn.io], resources: [settings], resourceNames: [storage-over-provisioning-percentage, storage-minimal-available-percentage], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shipli-longhorn-platz
+  namespace: longhorn-system
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: shipli-longhorn-platz }
+subjects: [{ kind: ServiceAccount, name: shipli, namespace: shipli-system }]
 ---
 # Backup-Wächter (scripts/backup-check.ts): stündlich nach dem Longhorn-Backup, meldet an SHIPLI_ALERT_URL. Ohne
 # SHIPLI_BACKUP_TARGET tut er nichts
@@ -259,7 +282,9 @@ spec:
               valueFrom: { secretKeyRef: { name: zot-read, key: auth, optional: true } }
             # mit Ziel prüft Shipli alle zehn Minuten, ob die Backups klappen (src/backup.ts)
             - { name: SHIPLI_BACKUP_TARGET, value: "${SHIPLI_BACKUP_TARGET}" }
-            # Mailversand für Backup-Alarm, gescheiterte Deploys, abgestürzte Apps, „Passwort vergessen?“ und Registrierung
+            # Alarme zum Cluster gehen auch hierhin (src/cluster-alarm.ts), fehlende Backups meldet der Backup-Wächter dort
+            - { name: SHIPLI_ALERT_URL, value: "${SHIPLI_ALERT_URL}" }
+            # Mailversand für Alarme, gescheiterte Deploys, abgestürzte Apps, „Passwort vergessen?“ und Registrierung
             # mit Bestätigung; ohne Secret steht der Alarm nur in der Oberfläche, und es bleibt nur Einladung oder offene
             # Registrierung
             - name: SHIPLI_SMTP_URL

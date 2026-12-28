@@ -250,10 +250,16 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS crash_mailed_at timestamptz;
 -- Sprache der Mails an den User: die, in der er Shipli zuletzt offen hatte (app/layout.tsx)
 ALTER TABLE users ADD COLUMN IF NOT EXISTS lang text NOT NULL DEFAULT 'en';
 
--- Mails über gescheiterte Deploys und Abstürze (src/alarm.ts); mail_token steht im Link zum Abbestellen in jeder davon und
+-- Mails über gescheiterte Deploys, Abstürze, volle Ordner und Zertifikate (src/alarm.ts); mail_token steht im Link zum Abbestellen in jeder davon und
 -- kann sonst nichts, darum im Klartext
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mails boolean NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mail_token text NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', '');
 
 -- Grenzen, die der Admin beim Freigeben einer Anfrage wählt (Spalten *_limit und max_projects von users); NULL: Standard
 ALTER TABLE invites ADD COLUMN IF NOT EXISTS limits jsonb;
+
+-- Alarme (src/cluster-alarm.ts): was das Kubelet auf der Platte als frei zählt, danach räumt es auf; Belegung des Volumes
+-- einer Datenbank-Instanz. NULL: von vor dem 28.12.2026 oder ohne Datenbank
+ALTER TABLE node_metrics ADD COLUMN IF NOT EXISTS disk_free bigint;
+ALTER TABLE pod_metrics ADD COLUMN IF NOT EXISTS db bigint;
+ALTER TABLE pod_metrics ADD COLUMN IF NOT EXISTS db_total bigint;

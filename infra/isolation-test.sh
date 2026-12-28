@@ -152,6 +152,8 @@ muss_scheitern "Shipli-SA: LoadBalancer" kubectl create --as="$sa" --dry-run=ser
 muss_scheitern "Shipli-SA: Service in shipli-builds" kubectl -n shipli-builds create service clusterip evil --tcp=80 --as="$sa" --dry-run=server
 muss_scheitern "Pod in shipli-builds ohne eigenen User-Namespace" kubectl -n shipli-builds run evil --image=alpine:3.22 --dry-run=server
 muss_scheitern "Shipli-SA: Endpunkte in default auflisten" kubectl auth can-i list endpointslices -n default --as="$sa" --quiet
+muss_scheitern "Shipli-SA: andere Einstellungen von Longhorn lesen" kubectl auth can-i get settings.longhorn.io/backup-target -n longhorn-system --as="$sa" --quiet
+muss_scheitern "Shipli-SA: Volumes von Longhorn ändern" kubectl auth can-i patch volumes.longhorn.io -n longhorn-system --as="$sa" --quiet
 muss_scheitern "zot-sync: Secrets in shipli-system lesen" kubectl auth can-i get secrets -n shipli-system --as=system:serviceaccount:shipli-system:zot-sync --quiet
 muss_scheitern "zot-sync: andere Secrets in zot ändern" kubectl auth can-i update secret/evil -n zot --as=system:serviceaccount:shipli-system:zot-sync --quiet
 

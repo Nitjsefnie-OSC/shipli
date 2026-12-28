@@ -13,6 +13,7 @@ import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGo
 import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
 import { usage } from '../src/metrics.ts';
+import { sendTestAlarm } from '../src/cluster-alarm.ts';
 import { notFound } from 'next/navigation';
 import { errorText } from './error-text.ts';
 import { requireUser, sessionToken, setSessionCookie, takeSessionCookie } from './session.ts';
@@ -500,4 +501,27 @@ export async function revokeTokenAction(form: FormData) {
   const user = await requireUser();
   await revokeApiToken(user.id, Number(field(form, 'tokenId')));
   redirect('/konto?saved=token#tokens');
+}
+
+export type TestAlarmState = { sent?: string[]; errors?: string[] };
+
+export async function testAlarmAction(): Promise<TestAlarmState> {
+  const admin = await requireUser();
+  if (!admin.is_admin) notFound();
+  try {
+    const r = await sendTestAlarm(admin);
+    if (!r.mailReady && !r.alertReady) throw new Error('Weder Mailserver (SHIPLI_SMTP_URL) noch SHIPLI_ALERT_URL sind eingerichtet. Alarme stehen nur hier in der Oberfläche.');
+    return {
+      sent: [
+        ...(r.mails ? [r.mails === 1 ? 'Mail an einen Admin verschickt.' : `Mail an ${r.mails} Admins verschickt.`] : []),
+        ...(r.alert ? ['Nachricht an SHIPLI_ALERT_URL verschickt.'] : []),
+      ],
+      errors: [
+        ...(r.mailReady && !r.mails ? ['Keine Mail kam durch. Der Grund steht im Log von Shipli.'] : []),
+        ...(r.alertReady && !r.alert ? ['SHIPLI_ALERT_URL nimmt die Nachricht nicht an. Der Grund steht im Log von Shipli.'] : []),
+      ],
+    };
+  } catch (err) {
+    return { errors: [errorText(err)] };
+  }
 }

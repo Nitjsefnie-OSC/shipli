@@ -1,9 +1,11 @@
 import { notFound } from 'next/navigation';
+import { clusterProblems } from '../../../src/cluster-alarm.ts';
 import { nodeInfos } from '../../../src/metrics.ts';
 import { requireUser } from '../../session.ts';
 import { PageHead } from '../../page-head.tsx';
 import { MetricsView } from '../../monitoring/charts.tsx';
 import { getT } from '../../i18n.ts';
+import { TestAlarm } from './test-alarm.tsx';
 import type { Metadata } from 'next';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -15,7 +17,7 @@ export default async function Monitoring() {
   const t = await getT();
   const user = await requireUser();
   if (!user.is_admin) notFound();
-  const nodes = await nodeInfos();
+  const [nodes, problems] = await Promise.all([nodeInfos(), clusterProblems()]);
   const up = nodes.filter((n) => n.ready).length;
   return (
     <main>
@@ -35,6 +37,12 @@ export default async function Monitoring() {
           </li>
         ))}
       </ul>
+      <section id="alarme" className="card mb-6 grid gap-3 p-4">
+        <h2 className="label">{t('Alarme')}</h2>
+        {problems.length ? <ul className="grid gap-1 text-sm">{problems.map((p) => <li key={p}>{t(p)}</li>)}</ul> : <p className="text-sm">{t('Keine offenen Probleme.')}</p>}
+        <p className="text-sm text-muted">{t('Shipli prüft jede Minute Platten, Nodes, Volumes, Datenbanken und Zertifikate. Meldungen gehen per Mail an alle Admins und an SHIPLI_ALERT_URL, soweit eingerichtet.')}</p>
+        <TestAlarm />
+      </section>
       <MetricsView
         url="/api/metrics/nodes"
         select={{ name: 'node', label: 'Node', options: [['all', 'Alle Nodes'], ...nodes.map((n): [string, string] => [n.name, n.name])] }}

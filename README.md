@@ -113,7 +113,7 @@ New clusters encrypt Kubernetes secrets in etcd. A cluster installed before Dece
 
 ### Mail
 
-With an SMTP server Shipli sends invites, links for a forgotten password, a mail to the owner when a deploy fails or an app keeps crashing, and an alarm to the admins when a backup is missing. Owners can turn their mails off under "Account" or with the link in each mail. Create this secret and restart Shipli:
+With an SMTP server Shipli sends invites, links for a forgotten password, a mail to the owner when a deploy fails or an app keeps crashing, and [alarms](#alarms). Owners can turn their mails off under "Account" or with the link in each mail. Create this secret and restart Shipli:
 
 ```sh
 kubectl -n shipli-system create secret generic shipli-smtp \
@@ -122,6 +122,24 @@ kubectl -n shipli-system rollout restart deploy/shipli
 ```
 
 Without it, the admin creates the links under "Users" and passes them on.
+
+### Alarms
+
+Shipli checks the cluster every minute and tells all admins in the interface, by mail and with a POST to `SHIPLI_ALERT_URL` (plain text, for example an [ntfy](https://ntfy.sh) topic; works without a mail server):
+
+| What | When |
+|---|---|
+| Disk of a node | 85 % full for 15 min (Kubernetes then cannot free enough by deleting images), urgent from 90 %. From 95 % Kubernetes stops apps |
+| Longhorn | a node has little or no room for more volumes, or a disk stops responding |
+| Volume | failed: at once. Missing copies: after 30 min |
+| Node | not ready for 5 min, or short of memory, disk or process IDs for 10 min. A cordoned node gets 30 min |
+| Database (Shipli and projects) | no primary for 10 min, or an instance missing for 30 min. Shipli's own database not reachable: after 5 min |
+| Certificate | 3 days overdue for renewal, urgent in the last 7 days |
+| Backup | see [Backups](#backups) |
+
+Related problems arrive together, open ones are repeated once a day, and you hear when everything is fine again. While a node is cordoned, volumes and databases get twice the time. Stopped projects and suspended users raise no alarms. The owner of a project gets a mail (once a week) when a folder or database is 85 % full or a certificate is not renewed; the admins hear about a user's certificate only if its DNS record is correct.
+
+Set `SHIPLI_ALERT_URL` in `~/.config/shipli/shipli.env` and run `shipli update`. "Send a test alarm" under "Monitoring" uses the same channels as a real one. If the whole cluster is down, nobody is left to send anything: have something outside, such as an uptime monitor, watch the Shipli address too.
 
 ### Backups
 
