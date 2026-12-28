@@ -332,9 +332,10 @@ export function namespaceManifests(user: string, limits: Limits): KubernetesObje
       spec: {
         podSelector: {},
         policyTypes: ['Ingress', 'Egress'],
+        // _from: so heisst das Feld bei client-node; "from" fiele still weg und liesse jede Herkunft zu
         ingress: [
-          { from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'kube-system' } } }] },
-          { from: [{ podSelector: {} }] },
+          { _from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'kube-system' } } }] },
+          { _from: [{ podSelector: {} }] },
         ],
         egress: [
           { to: [{ ipBlock: { cidr: '0.0.0.0/0', except: PRIVATE_NETS } }] },
