@@ -11,7 +11,7 @@ ZOT=$first:30500
 ZOT_AUTH="release:$(secret zot-release)"
 tag=$(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo -dirty)
 
-docker build -q -t "shipli-app:$tag" . >/dev/null
+docker build -q --build-arg "SHIPLI_BUILD=$tag" -t "shipli-app:$tag" . >/dev/null
 # skopeo statt docker push: zot spricht nur HTTP, und der Docker-Daemon soll dafür nicht umkonfiguriert werden
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

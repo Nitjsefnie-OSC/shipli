@@ -651,6 +651,9 @@ export const EN: Record<string, string> = {
   'Ausschalten': 'Turn off',
   'Einschalten': 'Turn on',
 
+  '{0} ist da': '{0} is out',
+  '(auf dem Server „shipli update“ ausführen)': '(run “shipli update” on the server)',
+
   // Schritte im Build-Log
   'Registry-Instanz {0} nicht erreichbar, sie holt das Image später nach': 'Registry instance {0} not reachable, it will fetch the image later',
   'Commit {0} von {1}': 'Commit {0} of {1}',

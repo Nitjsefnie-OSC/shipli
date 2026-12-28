@@ -26,6 +26,9 @@ COPY --from=build /app/src/zot-sync.ts /app/src/zot-config.json ./src/
 COPY --from=build /app/scripts/backup-check.ts ./scripts/backup-check.ts
 COPY --from=build /app/src/backup-check.ts ./src/backup-check.ts
 COPY --from=build /app/node_modules/bcryptjs ./node_modules/bcryptjs
+# steht in der Fusszeile (src/version.ts); am Schluss, damit eine neue Version keine Schicht davor neu baut
+ARG SHIPLI_BUILD= SHIPLI_BUILD_REPO=
+ENV SHIPLI_BUILD=$SHIPLI_BUILD SHIPLI_BUILD_REPO=$SHIPLI_BUILD_REPO
 USER node
 EXPOSE 3000
 CMD ["sh", "-c", "node scripts/db-init.ts && exec node server.js"]
