@@ -74,7 +74,7 @@ You need:
 
 - Proxmox VE 8 or newer
 - 4 cores, 8 GB RAM and 60 GB disk per VM (override with `SHIPLI_VM_CORES`, `SHIPLI_VM_MEMORY`, `SHIPLI_VM_DISK`; below 40 GB Longhorn has no room for the registry)
-- a fast SSD: etcd waits for every single write. On slow or busy consumer SSDs k3s restarts a few times during the install and builds can stall; `SHIPLI_CONCURRENT_BUILDS=1` helps there
+- a fast SSD: etcd waits for every single write. The installer measures each VM's disk before it installs k3s (about 5 seconds) and warns if 99 % of the synced writes do not finish within 10 ms. On slow or busy consumer SSDs k3s restarts a few times during the install and builds can stall; there it suggests `SHIPLI_CONCURRENT_BUILDS=1` (set without asking with `SHIPLI_YES=1`)
 - one free static IP per VM, plus two more IPs in the same network: one for the Kubernetes API and one for ingress
 - a public IPv4 address
 - private addresses for the VMs (10/8, 172.16/12 or 192.168/16): the network policies keep apps away from private networks, not from public node addresses
@@ -99,13 +99,25 @@ Then point an A record for the Shipli host to your public IP. The certificate fo
 
 | Command | What it does |
 |---|---|
-| `shipli update [version]` | rolls out a new release (default: the latest), waits for running builds first. Does not update k3s or Ubuntu packages |
+| `shipli update [version]` | rolls out a new release (default: the latest), waits for running builds first. Saves the database and etcd before, goes back to the previous version if the new one does not come up, and tells you when the nodes are out of date |
+| `shipli update-nodes` | updates k3s and the Ubuntu packages, [one node at a time](#update-the-nodes) |
 | `shipli add-node` | grows a single node to three (HA) and moves Longhorn to three replicas |
 | `shipli add-disk <GB>` | attaches a disk of that size to every node and adds it to Longhorn |
 
 Configuration and secrets (k3s token, registry passwords, initial admin password) live in `~/.config/shipli/` on the machine where you ran the installer. Back that folder up. `data-key` in it encrypts the environment variables and GitHub keys in the Shipli database: without this key they cannot be recovered from a backup. Before you go back to a release older than this encryption, run `kubectl -n shipli-system exec deploy/shipli -- node scripts/seal.ts open`.
 
 Once you are logged in, go to "New project" and create your GitHub App (one per user, private). Then invite friends under "Users".
+
+### Update the nodes
+
+`shipli update-nodes` brings k3s to the version that belongs to the installed Shipli release and installs all Ubuntu updates. Nothing restarts until you run it. For each node it checks the cluster, waits for running builds, takes an etcd snapshot, moves the pods away, updates, restarts the VM only if Ubuntu asks for it, and goes on once all volumes and databases are healthy again.
+
+- **Three VMs:** the other two take over. Apps and databases with a single pod restart on another node, databases with a single instance can be gone for a few minutes.
+- **One VM:** the interface and all apps are offline for a few minutes. It asks first; `SHIPLI_YES=1` skips the question.
+
+If it stops, it opens the node again (or prints the command for it) and says why. Run it again and it continues there. k3s is never downgraded and never skips a minor version. Run it in `tmux` if your connection is shaky.
+
+Before each update, `shipli update` puts a database dump into `~/.config/shipli/dumps/` and an etcd snapshot named `pre-update-*` on the first node (the last five of each stay). `shipli update-nodes` adds etcd snapshots only. If the database is broken and only an update helps, `SHIPLI_SKIP_BACKUP=1 shipli update` goes ahead without a backup.
 
 ### Encrypt secrets
 

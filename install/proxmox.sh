@@ -6,6 +6,7 @@
 # Proxmox-Host nicht (getrennte Netze), läuft es auf einem anderen Linux-Rechner mit root-SSH zu den Hosts:
 # SHIPLI_PVE_HOSTS="<host1> <host2> <host3>" setzen. Danach gibt es den Befehl `shipli`:
 #   shipli update [version]   neue Version ausrollen (Standard: neuestes Release)
+#   shipli update-nodes       k3s und Ubuntu auf allen Nodes aktualisieren, eine nach der anderen
 #   shipli add-node           von 1 auf 3 Nodes (HA)
 #   shipli add-disk <GB>      jeder Node eine Disk dieser Grösse für Longhorn anhängen
 # Alles ist erneut aufrufbar: fertige Schritte werden übersprungen. Ohne Fragen: Werte als SHIPLI_* setzen und SHIPLI_YES=1.
@@ -210,6 +211,22 @@ create_vms() {
   done
 }
 
+# etcd wartet auf jeden Schreibvorgang der Platte. Ist sie langsam, hilft nur noch weniger Last: ein Build aufs Mal
+check_disks() {
+  local ip rc slow=""
+  for ip in "${nodes[@]}"; do
+    vssh "$ip" systemctl is-active -q k3s && continue
+    rc=0; "$src/infra/disk-check.sh" "$ip" || rc=$?
+    [ $rc != 1 ] || slow+=" $ip"
+  done
+  [ -n "$slow" ] && [ -z "${SHIPLI_CONCURRENT_BUILDS:-}" ] || return 0
+  if yesno "Slow disk on:$slow. Run only one build at a time (SHIPLI_CONCURRENT_BUILDS=1)? Recommended."; then
+    SHIPLI_CONCURRENT_BUILDS=1
+    save
+    echo "SHIPLI_CONCURRENT_BUILDS=1 is set in $SHIPLI_ENV"
+  fi
+}
+
 install_k3s() {
   local i
   vssh "$first" systemctl is-active -q k3s || "$src/infra/k3s-node.sh" "$first" init
@@ -248,7 +265,7 @@ Left to do so it works from outside:
   The certificate follows by itself once both are correct. Then create the GitHub App under “New project”
   and invite friends under “Users”.
 
-Manage with: shipli update | shipli add-node | shipli add-disk <GB>
+Manage with: shipli update | shipli update-nodes | shipli add-node | shipli add-disk <GB>
 Configuration and secrets are in $state/, back that folder up.
 Backups of apps and databases are off until you set a target: see SHIPLI_BACKUP_TARGET in install/shipli.env.example.
 EOF
@@ -263,6 +280,7 @@ case $cmd in
     else configure; fi
     load
     create_vms
+    check_disks
     install_k3s
     SHIPLI_ROLLOUT_TIMEOUT=900s "$src/infra/rollout.sh" "$SHIPLI_IMAGE"
     finish
@@ -274,11 +292,16 @@ case $cmd in
     SHIPLI_VERSION=$new SHIPLI_IMAGE=ghcr.io/$REPO:$new
     # zuerst das Image: gibt es das noch nicht, bleibt alles, wie es ist
     image=$(pin "$SHIPLI_IMAGE")
-    for ip in "${nodes[@]}"; do "$src/infra/node-firewall.sh" "$ip"; done
-    "$src/infra/manifests-sync.sh" --apply >/dev/null
-    "$src/infra/rollout.sh" "$image"
+    # sichert vorher und geht bei einem Fehler selbst zurück; dann bleibt auch die Konfiguration bei der alten Version
+    rc=0; "$src/infra/update-shipli.sh" "$image" || rc=$?
+    [ $rc = 0 ] || [ $rc = 3 ] || exit $rc
     save
     ln -sfn "$src" "$HOME/shipli/current"
+    "$src/infra/update-nodes.sh" --check || true
+    exit $rc
+    ;;
+  update-nodes)
+    exec "$src/infra/update-nodes.sh"
     ;;
   add-node)
     load
@@ -293,6 +316,7 @@ case $cmd in
       *) die "only works from 1 to 3 nodes (now ${#nodes[@]})" ;;
     esac
     create_vms
+    check_disks
     install_k3s
     # Longhorn legt die StorageClass mit 3 Kopien erst nach einer Weile neu an. Vorher angelegte Volumes hätten nur eine
     # (Ausfalltest 11.12.2026: zweite Datenbank-Instanz weg), also erst danach zweite Instanz und Registry ausrollen
@@ -338,5 +362,5 @@ REMOTE
       echo "$node: ${size} GB as disk$n in Longhorn"
     done
     ;;
-  *) die "unknown command $cmd (install, update, add-node, add-disk)" ;;
+  *) die "unknown command $cmd (install, update, update-nodes, add-node, add-disk)" ;;
 esac

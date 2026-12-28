@@ -4,23 +4,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . infra/env.sh
+. infra/cluster.sh
 image=$(pin "$1")
+# update-shipli.sh muss wissen, ob es etwas zurückzurollen gibt
+reached() { [ -z "${SHIPLI_ROLLOUT_STATE:-}" ] || echo "$1" > "$SHIPLI_ROLLOUT_STATE"; }
 manifest=$(SHIPLI_IMAGE=$image infra/render.sh deploy/shipli.yaml)
 infra/secrets.sh
 
-# SQL auf dem Primary; postgres-0 ist das alte Postgres vor dem Umzug auf CloudNativePG
-sqlq() {
-  local pod
-  pod=$(k -n shipli-system get pod -l cnpg.io/cluster=shipli-db,cnpg.io/instanceRole=primary -o name 2>/dev/null | head -1)
-  if [ -n "$pod" ]; then k -n shipli-system exec "$pod" -c postgres -- psql -d shipli -tAc "$1"
-  else k -n shipli-system exec postgres-0 -- psql -U shipli -d shipli -tAc "$1"; fi
-}
 # Ein Neustart von Shipli bricht laufende Deploys ab (sie laufen im Prozess von Next.js), also erst warten
-running() {
-  sqlq "SELECT count(*) FROM deployments WHERE status = 'building' AND alive_at > now() - interval '2 minutes'" 2>/dev/null || echo 0
-}
 for i in $(seq 1 120); do
-  n=$(running)
+  n=$(running 2>/dev/null || echo 0)
   [ "$n" = 0 ] && break
   [ "$i" = 1 ] && echo "Waiting for $n running deploy(s), at most 20 min …"
   [ "$i" = 120 ] && { echo "Aborted: $n deploy(s) still running after 20 min, nothing rolled out" >&2; exit 1; }
@@ -55,7 +48,9 @@ if ! k -n shipli-system get clusters.postgresql.cnpg.io shipli-db >/dev/null 2>&
 fi
 # db.yaml gilt nur beim Anlegen: von einer auf drei VMs kommt hier die zweite Instanz dazu
 k -n shipli-system patch clusters.postgresql.cnpg.io shipli-db --type merge -p "{\"spec\":{\"instances\":$SHIPLI_COPIES}}" >/dev/null
-k apply -f - <<<"$manifest" | grep -v unchanged || true
+reached applied
+applied=$(k apply -f - <<<"$manifest") || { echo "$applied"; echo "The new manifest was not applied completely" >&2; exit 1; }
+grep -v unchanged <<<"$applied" || true
 # beim ersten Mal kommen Longhorn-Volume und Image dazu, das dauert länger
 k -n shipli-system rollout status deploy/shipli --timeout="${SHIPLI_ROLLOUT_TIMEOUT:-300s}"
 k -n shipli-system rollout status deploy/zot-sync --timeout=120s
@@ -68,15 +63,11 @@ if [ $migrate = 1 ]; then
   k -n shipli-system delete statefulset/postgres service/postgres
   echo "Database moved ($users users). Old volume: kubectl -n shipli-system delete pvc data-postgres-0 once everything works"
 fi
-# -k: das Zertifikat gibt es erst, wenn DNS und Portweiterleitung stehen. Traefik lädt den neuen Pod erst nach ein
-# paar Sekunden (davor 503), darum bis 60 s warten
-for _ in $(seq 1 12); do
-  ui=$(curl -sk -o /dev/null -w '%{http_code}' -m 10 --resolve "$SHIPLI_HOST:443:$SHIPLI_INGRESS_IP" "https://$SHIPLI_HOST/login" || true)
-  # auch zot ist über den NodePort erst einen Moment nach „ready“ erreichbar
-  zot=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://$first:30500/v2/" || true)
-  [ "$ui" = 200 ] && [ "$zot" = 401 ] && break; sleep 5
-done
+# Traefik lädt den neuen Pod erst nach ein paar Sekunden (davor 503), und auch zot ist über den NodePort erst einen Moment
+# nach „ready“ erreichbar, darum bis 60 s warten
+for _ in $(seq 1 12); do answers && break; sleep 5; done
 [ "$ui" = 200 ] && [ "$zot" = 401 ] || { echo "After the rollout: interface $ui (expected 200), zot without login $zot (expected 401)" >&2; exit 1; }
+reached running
 # Variablen und GitHub-Schlüssel verschlüsseln, die noch im Klartext in der Datenbank stehen (vor Dezember 2026): erst
 # wenn der alte Pod ganz weg ist (zwei Replikas), er könnte sie nicht mehr lesen. Ältere Images kennen das Skript nicht
 pods() { k -n shipli-system get pod -l app=shipli --sort-by=.metadata.creationTimestamp -o name; }

@@ -5,7 +5,8 @@
 # Werte aus der Konfiguration (infra/env.sh). Erneut aufrufbar: k3s läuft danach mit derselben Konfiguration weiter.
 set -euo pipefail
 ip=$1 mode=$2
-K3S_VERSION=v1.36.6+k3s1
+# neue Version: vorher die Release Notes lesen, höchstens eine Minor-Version weiter (update-nodes.sh überspringt keine)
+K3S_VERSION=v1.36.8+k3s1
 cd "$(dirname "$0")"
 . ./env.sh
 run() { ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$ip" "$@"; }
