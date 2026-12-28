@@ -116,6 +116,11 @@ out=$(kubectl -n "$ns" logs isolation-test)
 echo "$out"
 grep -q '^FEHLER' <<<"$out" && fail=1
 
+echo "== Eingang"
+# eine Regel ohne Herkunft liesse alles hinein; der Test oben merkt das nicht, weil den anderen Usern schon ihr Ausgang gesperrt ist
+rules=$(kubectl -n "$ns" get netpol -l app.kubernetes.io/managed-by=shipli -o jsonpath='{range .items[*].spec.ingress[*]}<{.from}>{"\n"}{end}')
+if [ -n "$rules" ] && ! grep -qx '<>' <<<"$rules"; then echo "ok  jede Regel nennt ihre Herkunft"; else echo "FEHLER  Regel ohne Herkunft in $ns"; fail=1; fi
+
 echo "== Oberfläche"
 code=$(curl -sk -o /dev/null -w '%{http_code}' -m 10 --connect-to "::$SHIPLI_INGRESS_IP:443" -H "Host: $SHIPLI_HOST" https://fremd.example/login || true)
 if [ "$code" = 421 ]; then echo "ok  abgelehnt  Oberfläche mit fremdem TLS-Namen"; else echo "FEHLER  $code statt 421  Oberfläche mit fremdem TLS-Namen"; fail=1; fi

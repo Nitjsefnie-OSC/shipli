@@ -38,8 +38,8 @@ export function dbManifests(user: string, project: string, sizeMib: number, inst
         // nur Pods von CNPG; die Labels der App-Pods setzt Shipli, ein User kann sich dieses nicht geben
         podSelector: { matchExpressions: [{ key: 'cnpg.io/cluster', operator: 'Exists' }] },
         policyTypes: ['Ingress', 'Egress'],
-        // der Operator fragt den Stand der Instanzen ab
-        ingress: [{ from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'cnpg-system' } } }], ports: [{ protocol: 'TCP', port: 8000 }] }],
+        // der Operator fragt den Stand der Instanzen ab; _from wie in namespaceManifests
+        ingress: [{ _from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'cnpg-system' } } }], ports: [{ protocol: 'TCP', port: 8000 }] }],
         // der Instance-Manager liest und schreibt seinen Cluster über die API; die liegt in einem privaten Netz,
         // das shipli-default sperrt, darum genau die API-Server und ihr Port
         egress: [{ to: api.ips.map((ip) => ({ ipBlock: { cidr: `${ip}/${ip.includes(':') ? 128 : 32}` } })), ports: [{ protocol: 'TCP', port: api.port }] }],
@@ -190,6 +190,25 @@ export async function deleteDatabase(user: User, projectId: number, confirm: str
   // zuerst im Cluster: schlägt das fehl, bleibt die Zeile und Löschen lässt sich wiederholen
   await deleteIfExists(KubernetesObjectApi.makeApiClient(kc), 'postgresql.cnpg.io/v1', 'Cluster', dbOf(project.name), namespaceOf(user.name));
   await sql`DELETE FROM project_databases WHERE project_id = ${projectId}`;
+}
+
+/** Beim Start von Shipli: bestehende Namespaces bekommen die Policies der neuen Version sofort statt beim nächsten Deploy. */
+export async function refreshPolicies(): Promise<void> {
+  const kc = kube();
+  const objects = KubernetesObjectApi.makeApiClient(kc);
+  const core = kc.makeApiClient(CoreV1Api);
+  const users = await sql<{ id: number; name: string; project: string | null }[]>`
+    SELECT u.id, u.name, (SELECT p.name FROM project_databases d JOIN projects p ON p.id = d.project_id WHERE p.user_id = u.id LIMIT 1) AS project FROM users u`;
+  for (const u of users) {
+    try {
+      await core.readNamespace({ name: namespaceOf(u.name) });
+      const policies = [...namespaceManifests(u.name, await getLimits(u.id)), ...(u.project ? dbManifests(u.name, u.project, DB_MIN_MIB, 1, await apiServer(kc)) : [])];
+      for (const obj of policies) if (obj.kind === 'NetworkPolicy') await apply(objects, obj);
+    } catch (err) {
+      // ohne Namespace noch nie deployt; ein Fehler bei einem User hält die anderen nicht auf
+      if ((err as { code?: number }).code !== 404) console.warn(`Policies von ${u.name}: ${(err as Error).message}`);
+    }
+  }
 }
 
 /** Vor jedem Deploy: Policy neu, falls sich die Adressen der API-Server geändert haben (Node ersetzt). */

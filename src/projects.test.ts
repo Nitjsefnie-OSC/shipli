@@ -11,6 +11,7 @@ import { acceptInvite, createApiToken, createInvite, createSession, login, reset
 import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { watchCrashes } from './alarm.ts';
+import { refreshPolicies } from './databases.ts';
 import { envHash, imageBytes, runtimeLog } from './deploy.ts';
 import { sql } from './db.ts';
 
@@ -43,6 +44,9 @@ const tags = new Map<string, string>();
 let appPods: unknown[] = [];
 let unobserved = 0;
 const appLogs: string[] = [];
+// Namespaces, die es schon gibt, und jede NetworkPolicy, die ankam
+const namespaces = new Set<string>();
+const policies: { metadata: { name: string; namespace: string }; spec: { ingress: { from?: unknown }[] } }[] = [];
 
 async function cluster(req: IncomingMessage, res: ServerResponse) {
   const { pathname } = new URL(req.url!, 'http://x');
@@ -55,6 +59,7 @@ async function cluster(req: IncomingMessage, res: ServerResponse) {
     if (replicas !== undefined) pods.set(pathname.split('/').at(-1)!, replicas);
     if (!Array.isArray(patch)) images.set(pathname.split('/').at(-1)!, patch.spec.template.spec.containers[0].image);
   }
+  if (req.method === 'PATCH' && pathname.includes('/networkpolicies/')) policies.push(JSON.parse(body));
   const json = (value: unknown, status = 200) => void res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
   const last = pathname.split('/').at(-1)!;
   if (pathname === '/metrics') return void res.end(zotMetrics);
@@ -75,6 +80,8 @@ async function cluster(req: IncomingMessage, res: ServerResponse) {
   }
   if (pathname.endsWith('/log') && req.url!.includes('container=push')) return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end(gateLog);
   if (pathname.endsWith('/log')) return req.url!.includes('container=build') ? buildLog(res) : void res.end('geholt\n');
+  if (req.method === 'GET' && namespaces.has(last)) return json({});
+  if (last === 'kubernetes') return json({ endpoints: [{ addresses: ['10.0.0.11'] }], ports: [{ port: 6443 }] });
   if (req.method === 'POST' && last === 'jobs') jobs++;
   if (req.method === 'POST') return json({ ...JSON.parse(body), metadata: { name: 'b1', uid: 'u1' } });
   if (last === 'pods') return json({ items: pathname.includes('shipli-builds') ? [{ metadata: { name: 'b1-pod' } }] : appPods });
@@ -371,6 +378,19 @@ test('Laufzeit-Log: jeder Pod des Projekts, das Log von vor dem Neustart, nie ei
   } finally {
     appPods = [];
   }
+});
+
+test('Beim Start: bestehende Namespaces bekommen die heutigen Policies, mit Herkunft', db, async () => {
+  const [app, withDb] = [await newUser('pol'), await newUser('poldb')];
+  await newUser('polneu'); // nie deployt, also kein Namespace
+  await sql`INSERT INTO project_databases (project_id, size_mib) VALUES (${await createProject(withDb, 'poldb', 'https://github.com/lueli11/webseite')}, 512)`;
+  for (const u of [app, withDb]) namespaces.add(`shipli-u-${u.name}`);
+  policies.length = 0;
+  await refreshPolicies();
+  assert.deepEqual(policies.map((p) => `${p.metadata.namespace}/${p.metadata.name}`).sort(), [
+    `shipli-u-${app.name}/shipli-default`, `shipli-u-${withDb.name}/shipli-db`, `shipli-u-${withDb.name}/shipli-default`,
+  ].sort());
+  assert.ok(policies.every((p) => p.spec.ingress.every((rule) => rule.from)), JSON.stringify(policies));
 });
 
 test('Abgestürzte App: eine Mail am Tag, nach einem neuen Deploy wieder', db, async () => {
