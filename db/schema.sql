@@ -239,3 +239,7 @@ CREATE TABLE IF NOT EXISTS password_resets (
   user_id int NOT NULL REFERENCES users ON DELETE CASCADE,
   expires_at timestamptz NOT NULL
 );
+
+-- Digest des Images, mit dem der Deploy die App gestartet hat; Zurückrollen startet genau dieses. NULL: gescheitert oder
+-- von vor dem 28.12.2026
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS digest text;

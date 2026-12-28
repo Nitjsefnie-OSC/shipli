@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { hideAppUrl, runtimeLog } from '../../../src/deploy.ts';
-import { getDeployment, getProject, listDeployments, listEnvKeys } from '../../../src/projects.ts';
-import { addDomainAction, createDatabaseAction, deleteDatabaseAction, deleteProjectAction, deployAction, googleAction, removeVolumeAction, setBuildAction, setDatabaseEnvAction, setEnvAction, setVolumeAction, stopAction, unsetEnvAction } from '../../actions.ts';
+import { getDeployment, getProject, listDeployments, listEnvKeys, rollbackTargets } from '../../../src/projects.ts';
+import { addDomainAction, createDatabaseAction, deleteDatabaseAction, deleteProjectAction, deployAction, googleAction, removeVolumeAction, rollbackAction, setBuildAction, setDatabaseEnvAction, setEnvAction, setVolumeAction, stopAction, unsetEnvAction } from '../../actions.ts';
 import { databaseState, DB_MAX_MIB, DB_MIN_MIB, getDatabase, isReady } from '../../../src/databases.ts';
 import { requireUser } from '../../session.ts';
 import { ErrorBox } from '../../error-box.tsx';
@@ -36,6 +36,7 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
   const [deployments, envKeys, domains, db] = await Promise.all([listDeployments(user.id, project.id), listEnvKeys(user.id, project.id), listDomains(user.id, project.id), getDatabase(user.id, project.id)]);
   // Stand nur im Reiter abfragen, sonst kostet jede Seite einen Aufruf an die API
   const dbState = tab === 'datenbank' && db ? await databaseState(user.name, project.name).catch(() => undefined) : undefined;
+  const rollback = tab === 'deployments' && deployments[0]?.status !== 'building' ? await rollbackTargets(user, project.id) : [];
   // Hauptdomain erst zeigen, wenn ihr Zertifikat angelegt ist (vorher antwortet sie nicht über HTTPS)
   const primary = domains.find((d) => d.is_primary && d.status === 'cert');
   const addresses = project.url
@@ -132,16 +133,27 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
 
           {tab === 'deployments' && (
             <>
+              {errorIn('deployments')}
               {buildLog}
               <section {...card(2)}>
                 <h2 className="label mb-3">{t('Verlauf')}</h2>
+                {rollback.length > 0 && <p className="mb-3 text-sm text-muted">{t('Zurückrollen startet das Image von damals in Sekunden, ohne neuen Build. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind; was eine Migration an der Datenbank geändert hat, macht es nicht rückgängig. Der nächste Push deployt wieder normal.')}</p>}
                 {deployments.length === 0 && <p className="text-sm text-muted">{t('Noch keine Deployments.')}</p>}
                 <ul className="rows">
                   {deployments.map((d) => (
                     <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                       <a className="link font-semibold" href={`?tab=deployments&deployment=${d.id}`} aria-current={d.id === shown?.id ? 'true' : undefined}>#{d.id}</a>
                       <span className="text-sm text-muted">{d.sha?.slice(0, 7) ?? '–'} · <LocalTime iso={d.created_at.toISOString()} /></span>
-                      <Status status={d.status} />
+                      <span className="flex items-center gap-3">
+                        {rollback.includes(d.id) && (
+                          <form action={rollbackAction}>
+                            <input type="hidden" name="projectId" value={project.id} />
+                            <input type="hidden" name="deploymentId" value={d.id} />
+                            <Submit className="btn btn-sm" busy={t('Startet …')} aria-label={t('Auf Deploy #{0} zurückrollen', d.id)}>{t('Zurückrollen')}</Submit>
+                          </form>
+                        )}
+                        <Status status={d.status} />
+                      </span>
                     </li>
                   ))}
                 </ul>

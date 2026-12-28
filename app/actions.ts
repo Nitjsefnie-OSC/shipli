@@ -8,7 +8,7 @@ import { isLang, translator } from '../src/i18n.ts';
 import { acceptInvite, adminEmails, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setRegistration } from '../src/auth.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
-import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, unsetEnv } from '../src/projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
 import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGoogleVerification, setPrimaryDomain, withWww } from '../src/domains.ts';
 import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
@@ -155,6 +155,19 @@ export async function deployAction(form: FormData) {
   // der Build läuft im Prozess dieser Replika; fällt sie aus, gibt failStaleDeploys das Projekt nach 2 min frei
   after(deployment.run);
   redirect(`/projects/${projectId}?deployment=${deployment.id}`);
+}
+
+export async function rollbackAction(form: FormData) {
+  const user = await requireUser();
+  const projectId = Number(field(form, 'projectId'));
+  let deployment: Awaited<ReturnType<typeof startRollback>>;
+  try {
+    deployment = await startRollback(user, projectId, Number(field(form, 'deploymentId')));
+  } catch (err) {
+    return withError(`/projects/${projectId}`, err, 'deployments');
+  }
+  after(deployment.run);
+  redirect(`/projects/${projectId}?tab=deployments&deployment=${deployment.id}`);
 }
 
 /** stop=1 stoppt, sonst starten */
