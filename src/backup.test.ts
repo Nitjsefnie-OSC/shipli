@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { KubeConfig, loadAllYaml, type V1CronJob } from '@kubernetes/client-node';
-import { backupProblems, checkBackups, readCronJob } from './backup.ts';
+import { backupProblems, checkBackups, readCronJob, type Send } from './backup.ts';
 import { translator } from './i18n.ts';
 import { sql } from './db.ts';
 
@@ -34,8 +34,8 @@ function world() {
     check: () => checkBackups(async (_ns, name) => {
       if (w.down) throw new Error('API weg');
       return name in w.jobs ? job(w.jobs[name]) : undefined;
-    }, async (subject, text) => {
-      if (w.smtp) w.mails.push(`${subject}\n${text}`);
+    }, async (message) => {
+      if (w.smtp) w.mails.push(message(translator('en')).join('\n'));
       return w.smtp;
     }, w.now),
     /** Zeit läuft in Schritten von 10 min wie im Betrieb; ok: Jobs, die dabei weiter klappen. */
@@ -100,11 +100,11 @@ test('Tägliches Backup hat 27 h Zeit, ein fehlender Job meldet sich sofort', db
 
 test('Neue Installation: Frist beginnt mit dem Anlegen des Jobs', db, async () => {
   const mails: string[] = [];
-  const send = async (subject: string) => mails.push(subject) > 0;
+  const send: Send = async (message) => mails.push(message(translator('de'))[0]) > 0;
   await checkBackups(async () => job(undefined, start - HOUR), send, start);
   assert.deepEqual(mails, []);
   await checkBackups(async () => job(undefined, start - HOUR), send, start + 3 * HOUR);
-  assert.equal(mails.length, 1);
+  assert.deepEqual(mails, ['Shipli: Backup ausgeblieben']);
 });
 
 test('Mailserver weg: die Meldung bleibt offen, bis eine Mail durchkommt', db, async () => {

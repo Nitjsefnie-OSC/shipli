@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { KubeConfig } from '@kubernetes/client-node';
-import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, userByApiToken, userBySession, type User } from './auth.ts';
+import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, setUserLang, userByApiToken, userBySession, type User } from './auth.ts';
 import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { watchCrashes } from './alarm.ts';
@@ -288,6 +288,7 @@ test('Gescheiterter Deploy: genau eine Mail an den Besitzer, höchstens fünf in
     assert.match(first, new RegExp(`^To: ${u.email}\r$`, 'm'));
     assert.match(first, /^Subject: Shipli: deployment of mail failed\r$/m);
     assert.ok(first.includes(`/projects/${id}?tab=deployments&deployment=${dep}`), first);
+    await setUserLang(u.id, 'de');
 
     // Replika kurz weg: failStaleDeploys gibt den Deploy auf, während er noch läuft; auch dann nur eine
     const lost = await mailed(async () => {
@@ -301,6 +302,7 @@ test('Gescheiterter Deploy: genau eine Mail an den Besitzer, höchstens fünf in
     });
     buildLog = (res) => void res.end('gebaut\n');
     assert.equal(lost.length, 1);
+    assert.match(lost[0], /^Subject: Shipli: Deploy von mail fehlgeschlagen\r$/m);
 
     assert.equal((await mailed(async () => { for (let i = 0; i < 5; i++) await fail(); })).length, 3);
     await sql`DELETE FROM login_failures WHERE key = ${`mail:${u.email}`}`;
@@ -353,7 +355,8 @@ test('Abgestürzte App: eine Mail am Tag, nach einem neuen Deploy wieder', db, a
     appPods = [];
     await deployed(u, id, 'c');
     appPods = [looping];
-    assert.equal((await round()).length, 1);
+    await setUserLang(u.id, 'de');
+    assert.match((await round()).join(), /^Subject: .*crash.*\r\n[\s\S]*mehr RAM als erlaubt/m);
 
     // gestoppt, gesperrt oder der letzte Deploy schon als gescheitert gemeldet
     for (const [off, on] of [

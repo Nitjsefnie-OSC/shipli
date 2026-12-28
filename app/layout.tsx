@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import type { Viewport } from 'next';
+import { after } from 'next/server';
 import { Bricolage_Grotesque, Instrument_Sans } from 'next/font/google';
+import { setUserLang } from '../src/auth.ts';
 import { currentUser } from './session.ts';
 import { logoutAction } from './actions.ts';
 import { Nav } from './nav.tsx';
@@ -20,6 +22,7 @@ export const viewport: Viewport = { themeColor: '#242933' };
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const t = await getT();
   const user = await currentUser();
+  if (user && user.lang !== t.lang) after(() => setUserLang(user.id, t.lang));
   return (
     <html lang={t.locale} className={`${display.variable} ${body.variable}`}>
       <body className="min-h-dvh font-sans antialiased">
