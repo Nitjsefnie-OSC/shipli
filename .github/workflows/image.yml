@@ -28,15 +28,30 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Ein Release ist das Image, das auf main geprüft und auf den VMs installiert wurde, nicht ein neuer Build davon:
+      # jeder Commit auf main bekommt :sha-<commit>, das Release nimmt dieses Image.
+      # Eine Testversion darf auch von einem Branch kommen, dann gibt es noch kein Image und sie wird gebaut
+      - id: tested
+        if: github.ref_type == 'tag'
+        run: |
+          repo=ghcr.io/${GITHUB_REPOSITORY,,} sha=$(git rev-parse HEAD)
+          if digest=$(docker buildx imagetools inspect "$repo:sha-$sha" --format '{{.Manifest.Digest}}'); then
+            echo "image=$repo@$digest" >> "$GITHUB_OUTPUT"
+          elif [[ $GITHUB_REF_NAME != *-* ]]; then
+            echo "::error::Kein Image für $sha. Ein Release muss auf einem Commit von main liegen, dessen Lauf von image grün ist. Danach diesen Lauf neu starten."
+            exit 1
+          fi
       - id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=ref,event=branch
+            type=sha,prefix=sha-,format=long
             type=ref,event=tag
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        if: "!steps.tested.outputs.image"
         with:
           context: .
           push: true
@@ -44,3 +59,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # nur die Version kommt dazu (src/version.ts), alle Schichten mit Dateien bleiben dieselben
+      - if: steps.tested.outputs.image
+        env:
+          IMAGE: ${{ steps.tested.outputs.image }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          LABELS: ${{ steps.meta.outputs.labels }}
+        run: |
+          mapfile -t tags < <(grep -v ':sha-' <<<"$TAGS")
+          mapfile -t labels <<<"$LABELS"
+          printf 'FROM %s\nENV SHIPLI_BUILD=%s SHIPLI_BUILD_REPO=%s\n' "$IMAGE" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" |
+            docker buildx build --push "${tags[@]/#/--tag=}" "${labels[@]/#/--label=}" -
