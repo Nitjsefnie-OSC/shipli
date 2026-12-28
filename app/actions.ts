@@ -10,7 +10,7 @@ import { hideFirstSteps, testStep } from '../src/first-steps.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
 import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
-import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGoogleVerification, setPrimaryDomain, withWww } from '../src/domains.ts';
+import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGoogleVerification, setPrimaryDomain, testDomain, withWww } from '../src/domains.ts';
 import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
 import { usage } from '../src/metrics.ts';
@@ -361,6 +361,15 @@ export async function testStepAction(_: StepTest | undefined, form: FormData): P
     const result = await testStep(user, field(form, 'step'), t);
     refresh();
     return result;
+  } catch (err) {
+    return { ok: false, text: t(errorText(err)) };
+  }
+}
+
+export async function testDomainAction(_: StepTest | undefined, form: FormData): Promise<StepTest> {
+  const [user, t] = [await requireUser(), await getT()];
+  try {
+    return await testDomain(user, Number(field(form, 'projectId')), Number(field(form, 'domainId')), t);
   } catch (err) {
     return { ok: false, text: t(errorText(err)) };
   }

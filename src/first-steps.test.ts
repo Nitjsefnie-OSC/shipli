@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { sql } from './db.ts';
 import { acceptInvite, createInvite, userBySession } from './auth.ts';
+import { testDomain } from './domains.ts';
 import { translator } from './i18n.ts';
 import { firstSteps, hideFirstSteps, testStep } from './first-steps.ts';
 
@@ -43,8 +44,8 @@ test('Erste Schritte: ein User sieht nur seine, erledigt ist, was stimmt', db, a
 
   await sql`UPDATE github_apps SET installation_id = 1 WHERE user_id = ${u.id}`;
   await sql`INSERT INTO domains (project_id, name) VALUES (${id}, ${`${suffix}.example.com`})`;
-  assert.deepEqual(open(await firstSteps(u)), ['domain'], 'eingetragen allein reicht nicht');
-  await sql`UPDATE domains SET status = 'cert' WHERE project_id = ${id}`;
+  assert.deepEqual(open(await firstSteps(u)), ['domain'], 'erst der Test von aussen hakt ab');
+  await sql`UPDATE domains SET status = 'cert', reached_at = now() WHERE project_id = ${id}`;
   assert.deepEqual(open(await firstSteps(u)), []);
 });
 
@@ -54,15 +55,15 @@ test('Erste Schritte: Admin mit Initialpasswort, Zertifikat und Backup; ausgeble
   delete process.env.SHIPLI_BACKUP_TARGET;
   delete process.env.SHIPLI_DOMAIN_SCHEME;
   const dns = async () => ({ state: 'warten', text: 'noch kein Eintrag' }) as const;
-  const steps = await firstSteps(a, async () => false, dns);
+  const steps = await firstSteps(a, dns);
   assert.deepEqual(open(steps), ['password', 'https', 'github', 'project', 'domain', 'backup'], 'Freunde gibt es schon');
   assert.deepEqual(steps![1], { key: 'https', done: false, host: 'shipli.example.com', dns: { state: 'warten', text: 'noch kein Eintrag' } });
   Object.assign(process.env, { SHIPLI_ADMIN_PASSWORD: 'ein-anderes', SHIPLI_BACKUP_TARGET: 's3://x@y/' });
-  assert.deepEqual(open(await firstSteps(a, async () => true, dns)), ['github', 'project', 'domain', 'backup'], 'ein Ziel allein ist noch kein Backup');
+  assert.deepEqual(open(await firstSteps(a, dns)), ['https', 'github', 'project', 'domain', 'backup'], 'ein Ziel allein ist noch kein Backup');
   process.env.SHIPLI_DOMAIN_SCHEME = 'https';
-  assert.ok(!(await firstSteps(a, async () => false, dns))!.some((s) => s.key === 'https'), 'ein Proxy davor hat das Zertifikat');
+  assert.ok(!(await firstSteps(a, dns))!.some((s) => s.key === 'https'), 'ein Proxy davor hat das Zertifikat');
   await hideFirstSteps(a.id);
-  assert.equal(await firstSteps(a, async () => false, dns), undefined);
+  assert.equal(await firstSteps(a, dns), undefined);
 });
 
 test('Schritt testen: sagt, woran es liegt', db, async () => {
@@ -85,9 +86,42 @@ test('Schritt testen: sagt, woran es liegt', db, async () => {
   Object.assign(process.env, { SHIPLI_ADMIN_EMAIL: a.email, SHIPLI_ADMIN_PASSWORD: 'langes-passwort', SHIPLI_APP_URL: 'https://shipli.example.com' });
   delete process.env.SHIPLI_DOMAIN_SCHEME;
   delete process.env.SHIPLI_BACKUP_TARGET;
-  const cert = async () => false;
-  assert.match((await testStep(a, 'password', de, cert, async () => ({ state: 'ok', text: 'stimmt' }))).text, /gilt noch/);
-  assert.match((await testStep(a, 'https', de, cert, async () => ({ state: 'falsch', text: 'zeigt auf 1.2.3.4 statt 5.6.7.8' }))).text, /^DNS von shipli.example.com: zeigt auf 1\.2\.3\.4/);
-  assert.match((await testStep(a, 'https', de, cert, async () => ({ state: 'ok', text: 'stimmt' }))).text, /Port 80/);
-  assert.deepEqual(await testStep(a, 'backup', de, cert, async () => ({ state: 'ok', text: 'stimmt' })), { ok: false, text: 'Es ist kein Ziel eingerichtet' });
+  const good = async () => ({ state: 'ok', text: 'stimmt' }) as const;
+  const never = async () => assert.fail('ohne DNS kein Test von aussen');
+  assert.match((await testStep(a, 'password', de, good)).text, /gilt noch/);
+  assert.match((await testStep(a, 'https', de, async () => ({ state: 'falsch', text: 'zeigt auf 1.2.3.4 statt 5.6.7.8' }), never)).text, /^DNS von shipli.example.com: zeigt auf 1\.2\.3\.4/);
+  assert.deepEqual(await testStep(a, 'backup', de, good), { ok: false, text: 'Es ist kein Ziel eingerichtet' });
+
+  // „von aussen erreichbar“: der Haken kommt mit dem geglückten Test und geht mit dem nächsten gescheiterten
+  const https = async () => (await firstSteps(a, good))!.find((s) => s.key === 'https')!.done;
+  const asked: unknown[] = [];
+  const outside = (ok: boolean) => async (host: string, shipli: boolean) => { asked.push([host, shipli]); return { ok, text: 'x' }; };
+  await testStep(a, 'https', de, good, outside(true));
+  assert.equal(await https(), true);
+  process.env.SHIPLI_APP_URL = 'https://andere.example.com';
+  assert.equal(await https(), false, 'gilt nur für die getestete Adresse');
+  process.env.SHIPLI_APP_URL = 'https://shipli.example.com';
+  await testStep(a, 'https', de, good, outside(false));
+  assert.equal(await https(), false);
+  assert.deepEqual(asked, [['shipli.example.com', true], ['shipli.example.com', true]]);
+});
+
+test('Domain von aussen testen: nur die eigene, erst mit Zertifikat, Ergebnis bleibt gespeichert', db, async () => {
+  const de = translator('de');
+  const [u, other] = [await newUser('domi'), await newUser('fremd')];
+  const [{ id: project }] = await sql<{ id: number }[]>`INSERT INTO projects (user_id, name, repo) VALUES (${u.id}, 'web', 'https://github.com/a/b') RETURNING id`;
+  const [{ id }] = await sql<{ id: number }[]>`INSERT INTO domains (project_id, name, status) VALUES (${project}, ${`web-${suffix}.example.com`}, 'cert') RETURNING id`;
+  // steht für checkDomains, das den Cluster braucht
+  const state = (cert: 'ok' | 'warten') => async (user: { id: number }) => (user.id !== u.id ? undefined
+    : [{ id, name: 'web.example.com', dns: { state: 'ok', text: 'stimmt' }, cert: { state: cert, text: 'wird ausgestellt' } }]) as never;
+  const outside = (ok: boolean) => async () => ({ ok, text: 'x' });
+  const done = async () => (await firstSteps(u))!.find((s) => s.key === 'domain')!.done;
+  await assert.rejects(testDomain(other, project, id, de, outside(true), state('ok')), /Domain nicht gefunden/);
+  const early = await testDomain(u, project, id, de, async () => assert.fail('ohne Zertifikat kein Test von aussen'), state('warten'));
+  assert.deepEqual(early, { ok: false, text: 'web.example.com: wird ausgestellt' });
+  assert.equal(await done(), false);
+  await testDomain(u, project, id, de, outside(true), state('ok'));
+  assert.equal(await done(), true);
+  await testDomain(u, project, id, de, outside(false), state('ok'));
+  assert.equal(await done(), false);
 });

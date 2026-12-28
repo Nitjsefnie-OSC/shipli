@@ -19,7 +19,7 @@ function describe(step: Step, t: T): Text {
     case 'https': return {
       title: t('Shipli von aussen erreichbar machen'),
       text: <>
-        {t('Im Router müssen die Ports 80 und 443 auf Shipli zeigen. Die genaue Adresse nennt dir „shipli status“ auf dem Proxmox-Host. Das Zertifikat für HTTPS kommt danach von selbst.')}
+        {t('Im Router müssen die Ports 80 und 443 auf Shipli zeigen. Die genaue Adresse nennt dir „shipli status“ auf dem Proxmox-Host. Das Zertifikat für HTTPS kommt danach von selbst. „Testen“ ruft Shipli von Rechnern im Internet aus auf.')}
         {step.dns && <> {t('DNS von {0}:', step.host)} <strong className={step.dns.state === 'ok' ? 'text-ok' : 'text-warn'}>{t(step.dns.text)}</strong></>}
       </>,
     };
@@ -37,7 +37,7 @@ function describe(step: Step, t: T): Text {
     };
     case 'domain': return {
       title: t('Eigene Domain aufschalten'),
-      text: t('Im Projekt unter „Domains“ eintragen. Shipli zeigt dir die DNS-Einträge, prüft sie und holt das Zertifikat.'),
+      text: t('Im Projekt unter „Domains“ eintragen. Shipli zeigt dir die DNS-Einträge, prüft sie und holt das Zertifikat. „Testen“ ruft die Domain von Rechnern im Internet aus auf.'),
       ...(step.projectId && { href: `/projects/${step.projectId}?tab=domains`, action: t('Domains öffnen') }),
     };
     case 'friends': return {
