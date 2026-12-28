@@ -441,6 +441,17 @@ export const EN: Record<string, string> = {
   'eine': 'one',
   'Dieses Projekt hat schon eine Datenbank': 'This project already has a database',
   'Dieses Projekt hat keine Datenbank': 'This project has no database',
+  'Alle Daten als SQL-Datei (.sql.gz), zum Einspielen mit psql. Der Download beginnt nach einigen Sekunden und braucht so lange 256 MiB RAM aus deiner Grenze.':
+    'All data as an SQL file (.sql.gz), to be restored with psql. The download starts after a few seconds and uses 256 MiB of your RAM limit while it runs.',
+  'Herunterladen': 'Download',
+  'Wird vorbereitet …': 'Preparing …',
+  'Die Datenbank läuft gerade nicht. Versuch es später nochmals.': 'The database is not running right now. Try again later.',
+  'Der Download braucht kurz {0} MiB RAM und etwas CPU aus deiner Grenze, so viel ist nicht frei. Stoppe etwas, oder frag den Admin nach mehr.':
+    'The download briefly needs {0} MiB RAM and some CPU from your limit, and that much is not free. Stop something, or ask the admin for more.',
+  'Für diese Datenbank läuft schon ein Download. Nach einem Abbruch geht es in zwei Minuten wieder.':
+    'A download of this database is already running. After a cancelled one it works again in two minutes.',
+  'Der Download ist nicht rechtzeitig gestartet. Versuch es in zwei Minuten nochmals.': 'The download did not start in time. Try again in two minutes.',
+  'Der Dump ist gescheitert: {0}': 'The dump failed: {0}',
   'Adresse der Kubernetes-API nicht gefunden': 'Address of the Kubernetes API not found',
 
   // Projekt löschen

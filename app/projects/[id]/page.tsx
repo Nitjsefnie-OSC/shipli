@@ -14,6 +14,7 @@ import { Submit } from '../../submit.tsx';
 import { listDomains } from '../../../src/domains.ts';
 import { getT } from '../../i18n.ts';
 import { LocalTime } from '../../lang.tsx';
+import { DownloadDatabase } from './download.tsx';
 
 type Search = { error?: string; in?: string; value?: string; deployment?: string; saved?: string; tab?: string; pod?: string };
 
@@ -343,6 +344,10 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
                     <Submit className="btn-primary" busy={t('Speichert …')}>{t('Speichern')}</Submit>
                   </form>
                   <p className="mt-2 text-sm text-muted">{t('Enthält Passwort und Adresse, Shipli zeigt sie nie an. Wirkt sofort, die App startet ohne neuen Build neu. Eine gleichnamige Variable unter „Variablen“ wird überdeckt.')}</p>
+                  <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 border-t-2 border-line pt-4">
+                    <p className="min-w-48 flex-1 text-sm text-muted">{t('Alle Daten als SQL-Datei (.sql.gz), zum Einspielen mit psql. Der Download beginnt nach einigen Sekunden und braucht so lange 256 MiB RAM aus deiner Grenze.')}</p>
+                    <DownloadDatabase projectId={project.id} />
+                  </div>
                   <form action={deleteDatabaseAction} className="mt-4 flex flex-wrap items-end gap-3 border-t-2 border-line pt-4">
                     <input type="hidden" name="projectId" value={project.id} />
                     <label className="field min-w-48 flex-1"><span>{t('Datenbank mit allen Daten löschen. Zum Bestätigen')} <strong className="text-ink">{project.name}</strong> {t('eintippen')}</span>

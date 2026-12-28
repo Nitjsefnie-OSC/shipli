@@ -47,7 +47,7 @@ What this does not cover: one VM has no failover (it can [grow to three](#after-
 - Connect a GitHub repo (private ones too), deploy on every push, no Dockerfile needed (Railpack), or build your own Dockerfile with path, context and stage
 - Roll back to an earlier deploy within seconds, without a new build. The registry keeps the images of about the last five commits per project
 - Per project: run it single (one pod) or in cluster mode (two pods on different nodes, survives a node outage and redeploys without downtime, no persistent folder)
-- A Postgres database per project with one click (CloudNativePG in the user's namespace, two instances with failover in cluster mode); its connection URL becomes an environment variable without Shipli ever showing or storing the password
+- A Postgres database per project with one click (CloudNativePG in the user's namespace, two instances with failover in cluster mode); its connection URL becomes an environment variable without Shipli ever showing or storing the password. Download all data as an SQL file whenever you like
 - Custom domains: Shipli shows the DNS records, checks them and gets the certificate itself, also behind the Cloudflare proxy (orange cloud, SSL mode "Full (strict)")
 - Redirect between `www` and the apex domain with one click
 - Google Search Console verification by uploading the HTML file
