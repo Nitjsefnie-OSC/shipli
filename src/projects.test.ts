@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { KubeConfig, type V1Job } from '@kubernetes/client-node';
 import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, setMails, setUserLang, unsubscribe, userByApiToken, userBySession, type User } from './auth.ts';
-import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listDeployments, listEnvKeys, listProjects, resetUserPassword, setBranch, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startPending, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { watchCrashes } from './alarm.ts';
 import { refreshDatabases, refreshPolicies } from './databases.ts';
@@ -175,6 +175,9 @@ after(async () => {
   await sql.end();
 });
 
+/** Webhook-Inhalt wie von GitHub; der Standard-Branch heisst main. */
+const push = (repo: string, branch: string, c: string) => ({ ref: `refs/heads/${branch}`, after: c.repeat(40), repository: { full_name: repo, default_branch: 'main' } });
+
 async function newUser(tag: string) {
   const name = `p${suffix}-${tag}`;
   return (await userBySession(await acceptInvite(await createInvite(`${name}@example.com`, name), 'langes-passwort')))!;
@@ -243,11 +246,236 @@ test('Zurückrollen startet das Image von damals ohne Build, als eigener Eintrag
 
   // der nächste Push deployt normal, auch einer während des Zurückrollens
   const again = await startRollback(u, id, two);
-  assert.deepEqual(await startDeploysForPush(u.id, `lueli11/${u.name}`, '3'.repeat(40)), []);
+  assert.deepEqual(await startDeploysForPush(u.id, push(`lueli11/${u.name}`, 'main', '3')), []);
   await sql`UPDATE deployments SET image_bytes = 0 WHERE project_id = ${id}`;
   await again.run();
   assert.equal(jobs, before + 1);
   assert.match(images.get('zurueck')!, new RegExp(`:${'3'.repeat(40)}@`));
+});
+
+// GitHub als Attrappe: Branch → Commit; jede Anfrage dorthin steht in asked
+async function withGithub(branches: Record<string, string>, run: (asked: string[]) => Promise<void>, defaultName: string | undefined = 'main') {
+  const real = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const at = String(input instanceof Request ? input.url : input);
+    if (!at.startsWith('https://api.github.com/')) return real(input, init);
+    const path = at.slice('https://api.github.com/repos/'.length);
+    asked.push(path);
+    const [, , what, ref] = path.split('/');
+    if (what === undefined) return defaultName ? Response.json({ default_branch: defaultName }) : new Response('', { status: 403 });
+    assert.deepEqual([what, path.split('/').length], ['commits', 4], path);
+    const c = ref === 'HEAD' ? branches.main : branches[decodeURIComponent(ref).replace(/^heads\//, '')];
+    return c ? new Response(c.repeat(40)) : Response.json({ message: 'No commit found for SHA' }, { status: 422 });
+  };
+  try {
+    await run(asked);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test('Webhook: zwei Projekte am selben Repo, jedes deployt nur seinen Branch', db, async () => {
+  const [u, other] = [await newUser('zwei'), await newUser('drittes')];
+  const repo = `lueli11/${u.name}`;
+  const [live, next] = [await createProject(u, 'live', `https://github.com/${repo}`), await createProject(u, 'next', `https://github.com/${repo}`, 1, ' release/1.0 ')];
+  await createProject(other, 'fremd', `https://github.com/${repo}`);
+  /** Projekte, die dieser Push startet; ihre Deploys enden gleich wieder. */
+  const starts = async (payload: Parameters<typeof startDeploysForPush>[1]) => {
+    const ids = (await startDeploysForPush(u.id, payload)).map((d) => d.id);
+    const rows = await sql<{ project_id: number; branch: string }[]>`UPDATE deployments SET status = 'failed' WHERE id = ANY(${ids}) RETURNING project_id, branch`;
+    return rows.map((r) => [r.project_id, r.branch]).sort();
+  };
+  assert.deepEqual(await starts(push(repo, 'main', 'a')), [[live, 'main']]);
+  assert.deepEqual(await starts(push(repo, 'release/1.0', 'a')), [[next, 'release/1.0']]);
+  assert.deepEqual(await starts(push(repo.toUpperCase(), 'main', 'a')), [[live, 'main']]);
+  for (const ref of ['refs/heads/release', 'refs/heads/1.0', 'refs/heads/Main', 'refs/heads/feature/main', 'refs/tags/main', 'refs/tags/release/1.0', 'main']) {
+    assert.deepEqual(await starts({ ...push(repo, '', 'a'), ref }), [], ref);
+  }
+  for (const branch of ['main', 'release/1.0']) assert.deepEqual(await starts({ ...push(repo, branch, '0'), deleted: true }), []);
+  // auf GitHub umbenannt: leer folgt dem neuen Namen
+  const renamed = (branch: string) => ({ ...push(repo, branch, 'b'), repository: { full_name: repo, default_branch: 'trunk' } });
+  assert.deepEqual(await starts(renamed('trunk')), [[live, 'trunk']]);
+  assert.deepEqual(await starts(renamed('main')), []);
+  // beide auf demselben Branch
+  await setBranch(u.id, next, 'main');
+  assert.deepEqual(await starts(push(repo, 'main', 'c')), [[live, 'main'], [next, 'main']].sort());
+  assert.equal((await sql`SELECT 1 FROM projects WHERE user_id = ${u.id} AND pending_sha IS NOT NULL`).length, 0);
+});
+
+test('Deploy von Hand nimmt den Branch des Projekts, Liste und Log nennen ihn', db, async () => {
+  const u = await newUser('branch');
+  const id = await createProject(u, 'branch', 'https://github.com/lueli11/webseite', 1, 'release/1.0');
+  const run = async () => {
+    const d = await startDeploy(u, id);
+    await d.run();
+    return (await getDeployment(u.id, d.id))!;
+  };
+  await withGithub({ main: '1', 'release/1.0': '2' }, async (asked) => {
+    const release = await run();
+    assert.deepEqual([release.status, release.sha, release.branch], ['done', '2'.repeat(40), 'release/1.0'], release.log);
+    assert.match(release.log, /^▸ Commit 2222222 von lueli11\/webseite, Branch release\/1\.0$/m);
+    assert.deepEqual(asked, ['lueli11/webseite/commits/heads%2Frelease%2F1.0']);
+
+    await setBranch(u.id, id, 'gibt/es-nicht');
+    const missing = await run();
+    assert.deepEqual([missing.status, missing.branch], ['failed', 'gibt/es-nicht']);
+    assert.match(missing.log, /✖ Branch "gibt\/es-nicht" gibt es in lueli11\/webseite nicht/);
+
+    await setBranch(u.id, id, '');
+    const main = await run();
+    assert.deepEqual([main.status, main.sha, main.branch], ['done', '1'.repeat(40), 'main']);
+  });
+  // GitHub nennt den Standard-Branch nicht: der Deploy geht trotzdem
+  await withGithub({ main: '3' }, async (asked) => {
+    const unknown = await run();
+    assert.deepEqual([unknown.status, unknown.sha, unknown.branch], ['done', '3'.repeat(40), null]);
+    assert.equal(asked.at(-1), 'lueli11/webseite/commits/HEAD');
+  }, '');
+  assert.deepEqual((await listDeployments(u.id, id)).map((d) => d.branch), [null, 'main', 'gibt/es-nicht', 'release/1.0']);
+});
+
+test('Branch-Name: geprüft beim Anlegen und Ändern, nur für den Besitzer', db, async () => {
+  const [u, other] = [await newUser('bname'), await newUser('bname2')];
+  await assert.rejects(createProject(u, 'app', 'https://github.com/lueli11/webseite', 1, 'a..b'), /kein gültiger Name/);
+  const id = await createProject(u, 'app', 'https://github.com/lueli11/webseite', 1, '  ');
+  assert.equal((await getProject(u.id, id))!.branch, null);
+  await assert.rejects(setBranch(u.id, id, '--upload-pack=x'), /kein gültiger Name/);
+  await assert.rejects(setBranch(other.id, id, 'main'), /nicht gefunden/);
+  await assert.rejects(setBranch(u.id, NaN, 'main'), /nicht gefunden/);
+  assert.equal((await getProject(u.id, id))!.branch, null);
+  await setBranch(u.id, id, 'dev');
+  assert.equal((await listProjects(u.id))[0].branch, 'dev');
+});
+
+test('Branch während eines Builds gewechselt: der alte Stand geht nicht live, der gemerkte Push ist immer vom richtigen Branch', db, async () => {
+  const u = await newUser('wechsel');
+  const repo = `lueli11/${u.name}`;
+  const id = await createProject(u, 'wechsel', `https://github.com/${repo}`);
+  const pending = async () => (await sql<{ pending_sha: string | null }[]>`SELECT pending_sha FROM projects WHERE id = ${id}`)[0].pending_sha?.[0] ?? null;
+  /** Push auf main startet einen Build, during läuft währenddessen; danach alle Deploys seither, der neuste zuerst. */
+  const build = async (c: string, during: () => Promise<void>) => {
+    const [d] = await startDeploysForPush(u.id, push(repo, (await getProject(u.id, id))!.branch ?? 'main', c));
+    buildLog = async (res) => {
+      buildLog = (next) => void next.end('gebaut\n');
+      await during();
+      res.end('gebaut\n');
+    };
+    try {
+      await d.run();
+    } finally {
+      buildLog = (res) => void res.end('gebaut\n');
+    }
+    return (await listDeployments(u.id, id)).filter((x) => x.id >= d.id).map((x) => [x.status, x.branch, x.sha?.[0] ?? null]);
+  };
+  const live = () => images.get('wechsel')?.match(/:(\w)\w{39}@/)?.[1];
+
+  // vom Standard-Branch auf seinen Namen: derselbe Branch, nichts bricht ab und kein Push geht verloren
+  assert.deepEqual(await build('9', async () => {
+    await startDeploysForPush(u.id, push(repo, 'main', 'a'));
+    await setBranch(u.id, id, 'main');
+    assert.equal(await pending(), 'a');
+  }), [['done', 'main', 'a'], ['done', 'main', '9']]);
+  await setBranch(u.id, id, null);
+
+  assert.deepEqual(await build('1', async () => {}), [['done', 'main', '1']]);
+  // Push auf main wartet, dann Wechsel: er fällt weg, auch weitere auf main, und Build 2 geht nicht live
+  assert.deepEqual(await build('2', async () => {
+    await startDeploysForPush(u.id, push(repo, 'main', '3'));
+    assert.equal(await pending(), '3');
+    await setBranch(u.id, id, 'release/1.0');
+    assert.equal(await pending(), null);
+    await startDeploysForPush(u.id, push(repo, 'main', '4'));
+    assert.equal(await pending(), null);
+  }), [['failed', 'main', null]]);
+  assert.equal(live(), '1');
+  const [last] = await listDeployments(u.id, id);
+  assert.match((await getDeployment(u.id, last.id))!.log, /✖ Das Projekt wurde inzwischen auf einen anderen Branch umgestellt/);
+
+  // nach dem Wechsel kommt ein Push auf den neuen: der startet nach dem Build
+  assert.deepEqual(await build('5', async () => {
+    await setBranch(u.id, id, 'dev');
+    await startDeploysForPush(u.id, push(repo, 'dev', '6'));
+    await setBranch(u.id, id, 'dev'); // nochmals gespeichert, nichts geht verloren
+    assert.equal(await pending(), '6');
+  }), [['done', 'dev', '6'], ['failed', 'release/1.0', null]]);
+  assert.equal(live(), '6');
+
+  // hin und zurück: der Build ist wieder vom richtigen Branch
+  assert.deepEqual(await build('7', async () => {
+    await setBranch(u.id, id, null);
+    await setBranch(u.id, id, 'dev');
+  }), [['done', 'dev', '7']]);
+
+  // ein älteres Shipli merkte sich nur den Commit, und immer den vom Standard-Branch
+  await sql`UPDATE projects SET pending_sha = ${'8'.repeat(40)} WHERE id = ${id}`;
+  assert.equal(await startPending(id), undefined);
+  assert.equal(await pending(), null);
+});
+
+test('Webhook und Wechsel des Branches gleichzeitig: nie ein Commit vom falschen Branch', db, async () => {
+  const u = await newUser('rennen');
+  const repo = `lueli11/${u.name}`;
+  const id = await createProject(u, 'rennen', `https://github.com/${repo}`);
+  const queued = () => new Promise((r) => setTimeout(r, 100));
+  for (const building of [true, false]) {
+    for (const pushFirst of [true, false]) {
+      await setBranch(u.id, id, null);
+      if (building) await sql`INSERT INTO deployments (project_id) VALUES (${id})`;
+      const steps = [() => startDeploysForPush(u.id, push(repo, 'main', 'a')), () => setBranch(u.id, id, 'dev')];
+      if (!pushFirst) steps.reverse();
+      // beide warten auf die gesperrte Zeile und kommen in dieser Reihenfolge dran. Kommt der Push zuerst und läuft ein Build,
+      // liegt der Wechsel genau zwischen „es läuft schon einer“ und dem Merken des Commits
+      const waiting: Promise<unknown>[] = [];
+      await sql.begin(async (tx) => {
+        await tx`SELECT 1 FROM projects WHERE id = ${id} FOR UPDATE`;
+        for (const step of steps) {
+          waiting.push(step());
+          await queued();
+        }
+      });
+      await Promise.all(waiting);
+      const what = JSON.stringify({ building, pushFirst });
+      const [p] = await sql<{ branch: string; pending_sha: string | null }[]>`SELECT branch, pending_sha FROM projects WHERE id = ${id}`;
+      assert.deepEqual([p.branch, p.pending_sha], ['dev', null], what);
+      assert.equal((await sql`DELETE FROM deployments WHERE project_id = ${id} RETURNING id`).length, building || pushFirst ? 1 : 0, what);
+    }
+  }
+});
+
+test('Vor dem Wechsel gelesen, danach gestartet: der Push startet nichts', db, async () => {
+  const u = await newUser('spaet');
+  const id = await createProject(u, 'spaet', 'https://github.com/lueli11/webseite', 1, 'dev');
+  await assert.rejects(startDeploy(u, id, sha, undefined, { branch: 'main', setting: null }), /anderen Branch/);
+  assert.equal((await listDeployments(u.id, id)).length, 0);
+});
+
+test('Zurückrollen auf den Deploy eines anderen Branches: geht, das Projekt behält seinen', db, async () => {
+  const u = await newUser('quer');
+  const repo = `lueli11/${u.name}`;
+  const id = await createProject(u, 'quer', `https://github.com/${repo}`);
+  const deployPush = async (branch: string, c: string) => {
+    builtDigest = `sha256:${c.repeat(64)}`;
+    const [d] = await startDeploysForPush(u.id, push(repo, branch, c));
+    await d.run();
+    tags.set(c.repeat(40), builtDigest);
+    return d.id;
+  };
+  const main = await deployPush('main', 'b');
+  await setBranch(u.id, id, 'dev');
+  await deployPush('dev', 'c');
+  assert.deepEqual(await rollbackTargets(u, id), [main]);
+  const back = await startRollback(u, id, main);
+  await setBranch(u.id, id, 'release/1.0'); // hält das Zurückrollen nicht auf
+  await back.run();
+  const d = (await getDeployment(u.id, back.id))!;
+  assert.deepEqual([d.status, d.branch, d.sha], ['done', 'main', 'b'.repeat(40)], d.log);
+  assert.match(d.log, /, Branch main\n/);
+  assert.equal((await getProject(u.id, id))!.branch, 'release/1.0');
+  assert.deepEqual(await startDeploysForPush(u.id, push(repo, 'main', 'd')), []);
+  assert.equal((await startDeploysForPush(u.id, push(repo, 'release/1.0', 'd'))).length, 1);
+  // nie ausgeführt: offen hielte er die Deploys der anderen Tests auf
+  await sql`UPDATE deployments SET status = 'failed' WHERE project_id = ${id} AND status = 'building'`;
 });
 
 test('Zurückrollen nur auf eigene, geglückte Deploys, deren Image es noch gibt', db, async () => {
@@ -635,7 +863,7 @@ test('Admin sperrt ein Konto: kein Zugang, kein Deploy, Apps stehen; entsperrt l
   // ohne das richtige Passwort keine Auskunft über das Konto
   assert.equal(await login(u.email, 'falsches-passwort'), undefined);
   await assert.rejects(startDeploy(u, a, sha), /gesperrt/);
-  assert.deepEqual(await startDeploysForPush(u.id, repo, sha), []);
+  assert.deepEqual(await startDeploysForPush(u.id, push(repo, 'main', 'f')), []);
 
   await setSuspended(admin, u.id, false);
   assert.deepEqual([pods.get('laeuft'), pods.get('steht')], [1, 0]);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toName, validate, validateBuild, validateEnvKey, validateVolumePath, hostOf, appManifests, buildJob, digestOf } from './deploy.ts';
+import { headSha, toName, validate, validateBranch, validateBuild, validateEnvKey, validateVolumePath, hostOf, appManifests, buildJob, digestOf } from './deploy.ts';
 import { parseQuantity } from './metrics.ts';
 
 const ok = { user: 'nino', project: 'blog', repo: 'https://github.com/lueli11/webseite', limits: { cpu_limit: 1000, memory_limit: 2048, storage_limit: 5120, max_projects: 3, volume_limit: 1024 } };
@@ -24,6 +24,34 @@ test('Projektnamen werden zu gültigen Namen', () => {
   assert.equal(toName('  Mein  Blog!! 2 '), 'mein-blog-2');
   assert.equal(toName('a--b'), 'a-b');
   validate({ ...ok, project: toName('Jass app') });
+});
+
+test('Branch-Namen: die Regeln von git check-ref-format', () => {
+  for (const good of ['main', 'release/1.0', 'a@b', 'feature/#12-über', 'x;rm', '$(id)', 'heads/main', 'x'.repeat(244)]) validateBranch(good);
+  for (const bad of ['', '@', 'HEAD', '-x', '/a', 'a/', 'a//b', '.a', 'a/.b', 'a.', 'a..b', 'a.lock', 'a.lock/b', 'a b', 'a~1', 'a^', 'a:b', 'a?', 'a*', 'a[b', 'a\\b', 'a@{1}', 'a\nb', 'a\0', 'a\x7f', '\ud800', 'ü'.repeat(123)]) {
+    assert.throws(() => validateBranch(bad), /kein gültiger Name/, JSON.stringify(bad));
+  }
+});
+
+test('Commit eines Branches: ganz kodiert in der Adresse, und klar, ob Branch oder Repo fehlt', async (t) => {
+  let status = 200;
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    asked.push(url);
+    return new Response(status === 200 ? 'a'.repeat(40) : '{}', { status });
+  });
+  assert.equal(await headSha(ok.repo, 'release/status?x=#1'), 'a'.repeat(40));
+  await headSha(ok.repo);
+  const api = 'https://api.github.com/repos/lueli11/webseite/commits';
+  assert.deepEqual(asked, [`${api}/heads%2Frelease%2Fstatus%3Fx%3D%231`, `${api}/HEAD`]);
+  status = 422;
+  await assert.rejects(headSha(ok.repo, 'release/1.0'), /Branch "release\/1\.0" gibt es in lueli11\/webseite nicht/);
+  status = 404;
+  await assert.rejects(headSha(ok.repo, 'release/1.0'), /Repo .* nicht gefunden/);
+});
+
+test('Der Branch-Name kommt nicht in den Build-Job', () => {
+  assert.ok(!JSON.stringify(buildJob({ ...ok, branch: 'zweig/$(id)' }, 'f'.repeat(40), { env: 'e' })).includes('zweig'));
 });
 
 test('Hosts zweier User kollidieren nicht', () => {

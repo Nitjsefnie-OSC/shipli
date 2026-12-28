@@ -257,3 +257,10 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS mail_token text NOT NULL DEFAULT repl
 
 -- Grenzen, die der Admin beim Freigeben einer Anfrage wählt (Spalten *_limit und max_projects von users); NULL: Standard
 ALTER TABLE invites ADD COLUMN IF NOT EXISTS limits jsonb;
+
+-- Branch, den das Projekt deployt; NULL = Standard-Branch des Repos, auch wenn er auf GitHub umbenannt wird
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS branch text;
+-- Branch zu pending_sha, wie ihn der Push nannte
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS pending_branch text;
+-- Branch, von dem der Deploy kam; NULL: von vor dieser Spalte, oder GitHub nannte den Standard-Branch nicht
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS branch text;

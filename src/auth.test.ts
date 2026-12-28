@@ -139,14 +139,14 @@ test('Push startet gestoppte Projekte nicht', db, async () => {
   const repo = `https://github.com/t${suffix}/stopp`;
   const id = await createProject(u, 'app', repo);
   await sql`UPDATE projects SET stopped = true WHERE id = ${id}`;
-  assert.equal((await startDeploysForPush(u.id, `t${suffix}/stopp`, 'a'.repeat(40))).length, 0);
+  assert.equal((await startDeploysForPush(u.id, { ref: 'refs/heads/main', after: 'a'.repeat(40), repository: { full_name: `t${suffix}/stopp`, default_branch: 'main' } })).length, 0);
   assert.equal((await getProject(u.id, id))!.stopped, true);
 });
 
 test('Push während eines Builds geht nicht verloren: der letzte Commit startet danach, genau einmal', db, async () => {
   const u = await newUser('pend');
   const id = await createProject(u, 'app', `https://github.com/t${suffix}/pend`);
-  const push = (c: string) => startDeploysForPush(u.id, `t${suffix}/pend`, c.repeat(40));
+  const push = (c: string) => startDeploysForPush(u.id, { ref: 'refs/heads/main', after: c.repeat(40), repository: { full_name: `t${suffix}/pend`, default_branch: 'main' } });
   const pending = async () => (await sql<{ pending_sha: string | null }[]>`SELECT pending_sha FROM projects WHERE id = ${id}`)[0].pending_sha;
   const finish = (dep: number) => sql`UPDATE deployments SET status = 'done' WHERE id = ${dep}`;
 

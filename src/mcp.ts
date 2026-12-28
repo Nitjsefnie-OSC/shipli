@@ -4,7 +4,7 @@ import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelconte
 import { z } from 'zod';
 import { sql } from './db.ts';
 import { clientIp, userByApiToken, type TokenUser } from './auth.ts';
-import { createProject, getDeployment, getProject, listDeployments, listEnvKeys, listProjects, rollbackTargets, setEnv, setStopped, startDeploy, startRollback, unsetEnv } from './projects.ts';
+import { createProject, getDeployment, getProject, listDeployments, listEnvKeys, listProjects, rollbackTargets, setBranch, setEnv, setStopped, startDeploy, startRollback, unsetEnv } from './projects.ts';
 import { runtimeLog } from './deploy.ts';
 import { createDatabase, databaseState, DB_MAX_MIB, DB_MIN_MIB, getDatabase, isReady, setDatabaseEnv } from './databases.ts';
 import { addDomains, checkDomains, googleFileFromContent, listDomains, normalizeDomain, setGoogleVerification, setPrimaryDomain, withWww, type DomainState } from './domains.ts';
@@ -101,8 +101,8 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
       }
     });
 
-  tool('list_projects', "The user's projects with address and last deploy (ID for get_deploy_status and get_build_log).", {}, async () =>
-    (await listProjects(user.id)).map((p) => ({ id: p.id, name: p.name, repo: p.repo, url: p.live, stopped: p.stopped, last_deploy: p.deployment_id && { id: p.deployment_id, status: p.status } })), true);
+  tool('list_projects', "The user's projects with address, branch (null: the repo's default branch) and last deploy (ID for get_deploy_status and get_build_log).", {}, async () =>
+    (await listProjects(user.id)).map((p) => ({ id: p.id, name: p.name, repo: p.repo, branch: p.branch, url: p.live, stopped: p.stopped, last_deploy: p.deployment_id && { id: p.deployment_id, status: p.status } })), true);
 
   tool('list_repos', "Repos the user's GitHub App gives access to (private ones too). Without the app only public repos work.", {}, async () => {
     const app = await githubApp(user.id);
@@ -113,10 +113,19 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
   tool('create_project', 'New project from a GitHub repo. Private repos need the GitHub App (see list_repos). Does not deploy yet.', {
     name: z.string().describe('Project name, turned into a-z0-9 and hyphens'),
     repo: z.string().describe('https://github.com/<owner>/<repo>'),
+    branch: z.string().optional().describe("Branch to deploy, e.g. release/1.0. Default: the repo's default branch"),
     cluster: z.boolean().optional().describe('true: two copies on different servers, survives the loss of a server and deploys without downtime, needs twice the CPU/RAM, no persistent folder. Default: one copy'),
-  }, async ({ name, repo, cluster }) => ({ project_id: await createProject(user, name, repo, cluster ? 2 : 1) }));
+  }, async ({ name, repo, branch, cluster }) => ({ project_id: await createProject(user, name, repo, cluster ? 2 : 1, branch) }));
 
-  tool('deploy', 'Starts a build of the default branch and returns the deployment ID right away. Check with get_deploy_status.', {
+  tool('set_branch', "Sets the branch a project deploys from. Only pushes to it start a deploy. Takes effect with the next deploy; a build still running from the previous branch does not go live. Whether the branch exists shows with the next deploy.", {
+    project_id: projectId,
+    branch: z.string().nullable().describe("e.g. release/1.0, null: the repo's default branch, also after it is renamed"),
+  }, async ({ project_id, branch }) => {
+    await setBranch(user.id, project_id, branch);
+    return { project_id, branch: (await requireProject(user, project_id)).branch };
+  });
+
+  tool('deploy', 'Starts a build of the latest commit on the project\'s branch and returns the deployment ID right away. Check with get_deploy_status.', {
     project_id: projectId,
   }, async ({ project_id }) => {
     const deployment = await startDeploy(user, project_id);
@@ -125,15 +134,15 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
     return { deployment_id: deployment.id, status: 'building' };
   });
 
-  tool('list_deploys', 'The last 20 deploys of a project, newest first. rollback: true means the image still exists and rollback can start it.', {
+  tool('list_deploys', 'The last 20 deploys of a project, newest first, with the branch each came from (null: unknown). rollback: true means the image still exists and rollback can start it.', {
     project_id: projectId,
   }, async ({ project_id }) => {
     await requireProject(user, project_id);
     const [deploys, targets] = await Promise.all([listDeployments(user.id, project_id), rollbackTargets(user, project_id)]);
-    return deploys.map((d) => ({ id: d.id, status: d.status, commit: d.sha, started: d.created_at, rollback: targets.includes(d.id) }));
+    return deploys.map((d) => ({ id: d.id, status: d.status, commit: d.sha, branch: d.branch, started: d.created_at, rollback: targets.includes(d.id) }));
   }, true);
 
-  tool('rollback', 'Starts the image of an earlier deploy again, within seconds and without a build. Variables, folder and database stay as they are now, database migrations are not undone. The next push deploys normally again. Returns a new deployment ID, check with get_deploy_status.', {
+  tool('rollback', 'Starts the image of an earlier deploy again, within seconds and without a build. Variables, folder and database stay as they are now, database migrations are not undone. The deploy may come from another branch; the project keeps its branch, and the next push to it deploys normally again. Returns a new deployment ID, check with get_deploy_status.', {
     project_id: projectId,
     deployment_id: id.describe('ID from list_deploys with rollback: true'),
   }, async ({ project_id, deployment_id }) => {
@@ -156,7 +165,7 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
     return { project_id, stopped: false };
   });
 
-  tool('get_deploy_status', `State of a deploy: building, done or failed, with commit and address. Waits up to ${WAIT_MS / 1000} s while building; a build takes 1 to 10 min, longer if queued (see the build log), just call again.`, {
+  tool('get_deploy_status', `State of a deploy: building, done or failed, with commit, branch and address. Waits up to ${WAIT_MS / 1000} s while building; a build takes 1 to 10 min, longer if queued (see the build log), just call again.`, {
     deployment_id: id,
     wait: z.boolean().optional().describe('Default true'),
   }, async ({ deployment_id, wait = true }) => {
@@ -167,7 +176,7 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
       d = await getDeployment(user.id, deployment_id);
     }
     if (!d) throw new Error('Deploy not found');
-    return { id: d.id, status: d.status, commit: d.sha, url: d.url, started: d.created_at };
+    return { id: d.id, status: d.status, commit: d.sha, branch: d.branch, url: d.url, started: d.created_at };
   }, true);
 
   tool('get_build_log', `Build log of a deploy. Default: only steps and errors; full: the last ${MAX_CHARS} characters.${LOG_HINT}`, {
