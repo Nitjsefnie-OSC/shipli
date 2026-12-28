@@ -1,0 +1,29 @@
+# Echter Deploy in einem Wegwerf-Cluster: jede Nacht (es ändert sich auch, was wir von aussen holen) und bei PRs, die den
+# Build ändern, z. B. eine neue Version von BuildKit oder Railpack. Scheitert die Nacht, schickt GitHub eine Mail
+name: deploy
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [src/deploy.ts, src/push-gate.ts, scripts/deploy.ts, scripts/deploy-test.sh, infra/k3s-node.sh, infra/manifests/zot.yaml, .github/workflows/deploy.yml]
+permissions:
+  contents: read
+jobs:
+  k3d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      K3D_VERSION: v5.9.0
+      K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - run: npm ci --ignore-scripts
+      - run: |
+          curl -fsSL -o k3d "https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-amd64"
+          echo "$K3D_SHA256  k3d" | sha256sum -c
+          sudo install k3d /usr/local/bin/k3d
+      - run: scripts/deploy-test.sh
