@@ -201,6 +201,8 @@ export function startCollector(): void {
     void watchBackups(kc);
     // dynamisch: projects.ts hängt über deploy.ts an dieser Datei
     const { failStaleDeploys, resumePending } = await import('./projects.ts');
+    const { watchCrashes } = await import('./alarm.ts');
+    void watchCrashes(kc).catch((err) => console.warn(`Abgestürzte Apps: ${(err as Error).message}`));
     await failStaleDeploys();
     await resumePending();
     return collect(kc);

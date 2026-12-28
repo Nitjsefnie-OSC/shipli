@@ -535,6 +535,13 @@ export const EN: Record<string, string> = {
   'Bei den Backups von Shipli stimmt etwas nicht:\n\n{0}\n\nDiese Mail kommt einmal am Tag, bis es behoben ist.':
     'Something is wrong with the Shipli backups:\n\n{0}\n\nThis mail comes once a day until it is fixed.',
 
+  // Mails an den Besitzer eines Projekts (src/alarm.ts)
+  'Shipli: Deploy von {0} fehlgeschlagen': 'Shipli: deployment of {0} failed',
+  'Deploy #{0} von {1} ist fehlgeschlagen. Im Log steht, warum:\n{2}': 'Deployment #{0} of {1} failed. The log says why:\n{2}',
+  'Shipli: {0} stürzt immer wieder ab': 'Shipli: {0} keeps crashing',
+  '{0}: {1}\n\nLog: {2}\n\nDiese Mail kommt höchstens einmal am Tag und nach einem neuen Deploy wieder.':
+    '{0}: {1}\n\nLog: {2}\n\nThis mail comes at most once a day, and again after a new deployment.',
+
   // Schritte im Build-Log
   'Registry-Instanz {0} nicht erreichbar, sie holt das Image später nach': 'Registry instance {0} not reachable, it will fetch the image later',
   'Commit {0} von {1}': 'Commit {0} of {1}',

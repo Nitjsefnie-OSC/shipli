@@ -1,0 +1,61 @@
+import { CoreV1Api, type KubeConfig } from '@kubernetes/client-node';
+import { countAttempt } from './auth.ts';
+import { sql } from './db.ts';
+import { crashMessage } from './deploy.ts';
+import { translator } from './i18n.ts';
+import type { Limits } from './limits.ts';
+import { mailReady, sendMail } from './mail.ts';
+
+// Mails an den Besitzer eines Projekts: bei einem Push schaut niemand dem Build zu, und Apps stürzen auch nachts ab.
+// Englisch wie überall, wo Shipli die Sprache nicht kennt.
+const t = translator('en');
+// pro Adresse in 15 min; bei offener Registrierung ist sie nicht bestätigt und kann jemand anderem gehören
+const MAX_MAILS = 5;
+
+const link = (path: string) => `${process.env.SHIPLI_APP_URL ?? 'http://localhost:3000'}${path}`;
+
+/** false: für diese Adresse gab es gerade schon genug Mails. */
+async function mail(to: string, subject: string, text: string): Promise<boolean> {
+  if (!(await countAttempt([[`mail:${to}`, MAX_MAILS]], Date.now()))) return false;
+  await sendMail(to, subject, text);
+  return true;
+}
+
+/** Wirft nie: am Mailserver soll kein Deploy hängen. */
+export async function mailFailedDeploy(id: number): Promise<void> {
+  if (!mailReady()) return;
+  try {
+    const [d] = await sql<{ email: string; project_id: number; name: string }[]>`
+      SELECT u.email, p.id AS project_id, p.name FROM deployments d JOIN projects p ON p.id = d.project_id JOIN users u ON u.id = p.user_id
+      WHERE d.id = ${id} AND u.suspended_at IS NULL`;
+    if (d) await mail(d.email, t('Shipli: Deploy von {0} fehlgeschlagen', d.name),
+      t('Deploy #{0} von {1} ist fehlgeschlagen. Im Log steht, warum:\n{2}', id, d.name, link(`/projects/${d.project_id}?tab=deployments&deployment=${id}`)));
+  } catch (err) {
+    console.warn(`Mail zu Deploy #${id}: ${(err as Error).message}`);
+  }
+}
+
+/** Läuft mit der Messung (src/metrics.ts): Apps, die Kubernetes immer wieder neu starten muss, melden, höchstens einmal am Tag. */
+export async function watchCrashes(kc: KubeConfig): Promise<void> {
+  if (!mailReady()) return;
+  const pods = (await kc.makeApiClient(CoreV1Api).listPodForAllNamespaces({ labelSelector: 'app.kubernetes.io/managed-by=shipli,shipli/project' })).items;
+  for (const pod of pods) {
+    const app = pod.status?.containerStatuses?.find((c) => c.name === 'app');
+    if (app?.state?.waiting?.reason !== 'CrashLoopBackOff' || pod.metadata?.deletionTimestamp) continue;
+    const { 'shipli/user': user, 'shipli/project': project } = pod.metadata!.labels!;
+    // zuerst eintragen, dann mailen: der zweite Pod im Cluster-Modus und die nächste Runde melden es so nicht nochmals.
+    // Nur nach einem geglückten Deploy, einen gescheiterten meldet schon mailFailedDeploy
+    const [p] = await sql<(Limits & { id: number; email: string })[]>`
+      UPDATE projects p SET crash_mailed_at = now() FROM users u
+      WHERE u.id = p.user_id AND u.name = ${user} AND p.name = ${project} AND u.suspended_at IS NULL AND NOT p.stopped
+        AND (p.crash_mailed_at IS NULL OR p.crash_mailed_at < now() - interval '1 day')
+        AND (SELECT status FROM deployments WHERE project_id = p.id ORDER BY id DESC LIMIT 1) = 'done'
+      RETURNING p.id, u.email, u.cpu_limit, u.memory_limit, u.storage_limit, u.max_projects, u.volume_limit`;
+    if (!p) continue;
+    const sent = await mail(p.email, t('Shipli: {0} stürzt immer wieder ab', project),
+      t('{0}: {1}\n\nLog: {2}\n\nDiese Mail kommt höchstens einmal am Tag und nach einem neuen Deploy wieder.', project, t(crashMessage(app.lastState?.terminated, p)), link(`/projects/${p.id}?tab=logs`)))
+      .catch((err) => void console.warn(`Mail zum Absturz von ${user}/${project}: ${(err as Error).message}`));
+    // nicht verschickt: die nächste Runde versucht es wieder
+    if (!sent) await sql`UPDATE projects SET crash_mailed_at = NULL WHERE id = ${p.id}`;
+  }
+}

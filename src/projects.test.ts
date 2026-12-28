@@ -5,10 +5,12 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo } from 'node:net';
+import { KubeConfig } from '@kubernetes/client-node';
 import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, userByApiToken, userBySession, type User } from './auth.ts';
-import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
+import { watchCrashes } from './alarm.ts';
 import { envHash, imageBytes } from './deploy.ts';
 import { sql } from './db.ts';
 
@@ -90,7 +92,43 @@ writeFileSync(process.env.KUBECONFIG, JSON.stringify({
   clusters: [{ name: 'test', cluster: { server: url, 'insecure-skip-tls-verify': true } }], contexts: [{ name: 'test', context: { cluster: 'test', user: 'test' } }],
 }));
 
+// Mailserver, der nur annimmt; smtpDown: legt gleich wieder auf
+const mails: string[] = [];
+let smtpDown = false;
+const smtp = createTcpServer((socket) => {
+  if (smtpDown) return void socket.destroy();
+  let data = '';
+  let body = false;
+  socket.on('error', () => {});
+  socket.write('220 test\r\n');
+  socket.on('data', (chunk) => {
+    data += chunk;
+    for (let end; (end = data.indexOf(body ? '\r\n.\r\n' : '\r\n')) >= 0;) {
+      const part = data.slice(0, end);
+      data = data.slice(end + (body ? 5 : 2));
+      if (body) mails.push(part.replaceAll('=\r\n', '').replaceAll('=3D', '='));
+      body = !body && part === 'DATA';
+      socket.write(body ? '354 los\r\n' : '250 ok\r\n');
+    }
+  });
+});
+await new Promise<void>((r) => smtp.listen(0, '127.0.0.1', r));
+
+/** Mit Mailserver; gibt zurück, was in dieser Zeit ankam. Deploys warten nicht auf ihre Mail, darum die Pause am Ende. */
+async function mailed(run: () => Promise<unknown>): Promise<string[]> {
+  mails.length = 0;
+  process.env.SHIPLI_SMTP_URL = `smtp://127.0.0.1:${(smtp.address() as AddressInfo).port}`;
+  try {
+    await run();
+    await new Promise((r) => setTimeout(r, 300));
+    return [...mails];
+  } finally {
+    delete process.env.SHIPLI_SMTP_URL;
+  }
+}
+
 after(async () => {
+  smtp.close();
   // zuerst: scheitert das Aufräumen in der Datenbank, hielte der Server den Testlauf sonst offen
   server.closeAllConnections();
   server.close();
@@ -98,6 +136,7 @@ after(async () => {
   if (!process.env.DATABASE_URL) return;
   await sql`DELETE FROM users WHERE name LIKE ${'p' + suffix + '%'}`;
   await sql`DELETE FROM invites WHERE name LIKE ${'p' + suffix + '%'}`;
+  await sql`DELETE FROM login_failures WHERE key LIKE ${'mail:p' + suffix + '%'}`;
   await sql.end();
 });
 
@@ -201,6 +240,106 @@ test('Zurückrollen: ein früherer Neustart des laufenden Pods gilt nicht als Ab
     }
   } finally {
     [appPods, unobserved] = [[], 0];
+  }
+});
+
+test('Gescheiterter Deploy: genau eine Mail an den Besitzer, höchstens fünf in 15 Minuten', db, async () => {
+  const u = await newUser('mail');
+  const id = await createProject(u, 'mail', 'https://github.com/lueli11/webseite');
+  assert.deepEqual(await mailed(() => deployed(u, id, 'a')), [], 'geglückt: keine Mail');
+  const fail = async () => {
+    const d = await startDeploy(u, id, sha);
+    await d.run();
+    return d.id;
+  };
+  buildStatus = { failed: 1 };
+  try {
+    let dep = 0;
+    const [first, ...more] = await mailed(async () => { dep = await fail(); });
+    assert.equal(more.length, 0);
+    assert.match(first, new RegExp(`^To: ${u.email}\r$`, 'm'));
+    assert.match(first, /^Subject: Shipli: deployment of mail failed\r$/m);
+    assert.ok(first.includes(`/projects/${id}?tab=deployments&deployment=${dep}`), first);
+
+    // Replika kurz weg: failStaleDeploys gibt den Deploy auf, während er noch läuft; auch dann nur eine
+    const lost = await mailed(async () => {
+      const d = await startDeploy(u, id, sha);
+      buildLog = async (res) => {
+        await sql`UPDATE deployments SET alive_at = now() - interval '3 minutes' WHERE id = ${d.id}`;
+        await failStaleDeploys();
+        res.end('gebaut\n');
+      };
+      await d.run();
+    });
+    buildLog = (res) => void res.end('gebaut\n');
+    assert.equal(lost.length, 1);
+
+    assert.equal((await mailed(async () => { for (let i = 0; i < 5; i++) await fail(); })).length, 3);
+    await sql`DELETE FROM login_failures WHERE key = ${`mail:${u.email}`}`;
+    // ein kaputter Mailserver hält keinen Deploy auf
+    smtpDown = true;
+    assert.deepEqual(await mailed(fail), []);
+    smtpDown = false;
+    await sql`UPDATE users SET suspended_at = now() WHERE id = ${u.id}`;
+    const [{ id: open }] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id, alive_at) VALUES (${id}, now() - interval '3 minutes') RETURNING id`;
+    assert.deepEqual(await mailed(failStaleDeploys), [], 'gesperrt: keine Mail');
+    assert.equal((await sql`SELECT 1 FROM deployments WHERE id = ${open} AND status = 'failed'`).length, 1);
+  } finally {
+    [buildStatus, smtpDown] = [{ succeeded: 1 }, false];
+    buildLog = (res) => void res.end('gebaut\n');
+  }
+});
+
+test('Abgestürzte App: eine Mail am Tag, nach einem neuen Deploy wieder', db, async () => {
+  const u = await newUser('crash');
+  const id = await createProject(u, 'crash', 'https://github.com/lueli11/webseite');
+  await deployed(u, id, 'b');
+  const kc = new KubeConfig();
+  kc.loadFromDefault();
+  const pod = (state: unknown, more = {}) => ({
+    metadata: { name: 'crash-1', labels: { 'shipli/user': u.name, 'shipli/project': 'crash' }, ...more },
+    status: { containerStatuses: [{ name: 'app', state, lastState: { terminated: { exitCode: 137, reason: 'OOMKilled' } } }] },
+  });
+  const looping = pod({ waiting: { reason: 'CrashLoopBackOff' } });
+  const round = () => mailed(() => watchCrashes(kc));
+  const again = () => sql`UPDATE projects SET crash_mailed_at = NULL WHERE id = ${id}`;
+  try {
+    // einmal neu gestartet und läuft, oder wird gerade ersetzt: kein Alarm
+    appPods = [pod({ running: {} }), pod({ waiting: { reason: 'CrashLoopBackOff' } }, { deletionTimestamp: new Date().toISOString() })];
+    assert.deepEqual(await round(), []);
+
+    appPods = [looping, looping]; // Cluster-Modus
+    smtpDown = true;
+    assert.deepEqual(await round(), []);
+    smtpDown = false;
+    const [first, ...more] = await round();
+    assert.equal(more.length, 0);
+    assert.match(first, new RegExp(`^To: ${u.email}\r$`, 'm'));
+    assert.match(first, /^Subject: Shipli: crash keeps crashing\r$/m);
+    assert.match(first, /more RAM than allowed/);
+    assert.ok(first.includes(`/projects/${id}?tab=logs`), first);
+    assert.deepEqual(await round(), []);
+    await sql`UPDATE projects SET crash_mailed_at = now() - interval '25 hours' WHERE id = ${id}`;
+    assert.equal((await round()).length, 1);
+
+    appPods = [];
+    await deployed(u, id, 'c');
+    appPods = [looping];
+    assert.equal((await round()).length, 1);
+
+    // gestoppt, gesperrt oder der letzte Deploy schon als gescheitert gemeldet
+    for (const [off, on] of [
+      [sql`UPDATE projects SET stopped = true WHERE id = ${id}`, sql`UPDATE projects SET stopped = false WHERE id = ${id}`],
+      [sql`UPDATE users SET suspended_at = now() WHERE id = ${u.id}`, sql`UPDATE users SET suspended_at = NULL WHERE id = ${u.id}`],
+      [sql`INSERT INTO deployments (project_id, status) VALUES (${id}, 'failed')`, sql`SELECT 1`],
+    ]) {
+      await again();
+      await off;
+      assert.deepEqual(await round(), []);
+      await on;
+    }
+  } finally {
+    [appPods, smtpDown] = [[], false];
   }
 });
 

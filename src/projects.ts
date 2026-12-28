@@ -8,6 +8,7 @@ import { deleteDomainObjects, listDomains } from './domains.ts';
 import { checkPassword, createPasswordReset, type User } from './auth.ts';
 import { checkStorage, countLostUploads, getLimits, registryRoom } from './limits.ts';
 import { allocatedMib, getDatabase, refreshDbPolicy } from './databases.ts';
+import { mailFailedDeploy } from './alarm.ts';
 
 // Jede Abfrage filtert nach user_id: das ist die Grenze zwischen den Usern (bei Kubero fehlte genau das)
 
@@ -178,9 +179,12 @@ export async function getDeployment(userId: number, deploymentId: number): Promi
  * Deploys, deren Replika kein Lebenszeichen mehr schickt (Node ausgefallen, Pod hart beendet), als abgebrochen
  * markieren; sonst sperrt der Eintrag "building" das Projekt. Der Build-Job im Cluster läuft eventuell noch fertig.
  */
-export const failStaleDeploys = () => sql`UPDATE deployments SET status = 'failed', finished_at = now(),
-  log = log || ${'\nAbgebrochen: die Shipli-Replika, die den Deploy ausführte, antwortet nicht mehr. Einfach neu deployen.\n'}
-  WHERE status = 'building' AND alive_at < now() - interval '2 minutes'`;
+export async function failStaleDeploys(): Promise<void> {
+  const rows = await sql<{ id: number }[]>`UPDATE deployments SET status = 'failed', finished_at = now(),
+    log = log || ${'\nAbgebrochen: die Shipli-Replika, die den Deploy ausführte, antwortet nicht mehr. Einfach neu deployen.\n'}
+    WHERE status = 'building' AND alive_at < now() - interval '2 minutes' RETURNING id`;
+  for (const { id } of rows) void mailFailedDeploy(id);
+}
 
 /** SHIPLI_CONCURRENT_BUILDS: so viele Deploys laufen höchstens gleichzeitig, über alle User. Ohne Grenze legte ein User
  * mit vielen Projekten alle Nodes lahm. */
@@ -455,14 +459,17 @@ async function runDeploy(id: number, userId: number, input: Omit<DeployInput, 'l
   clearInterval(beat);
   flush();
   await chain;
-  await sql`UPDATE deployments SET status = ${result.status}, sha = ${result.sha ?? null}, digest = ${result.digest ?? null}, url = ${result.url ?? null}, finished_at = now() WHERE id = ${id}`;
+  const [d] = await sql<{ before: string }[]>`UPDATE deployments d SET status = ${result.status}, sha = ${result.sha ?? null}, digest = ${result.digest ?? null}, url = ${result.url ?? null}, finished_at = now()
+    FROM (SELECT status FROM deployments WHERE id = ${id}) alt WHERE d.id = ${id} RETURNING alt.status AS before`;
+  // galt er schon als abgebrochen, hat failStaleDeploys gemailt
+  if (result.status === 'failed' && d?.before === 'building') void mailFailedDeploy(id);
   // ältere als die Liste zeigt (listDeployments): sonst wächst die Datenbank mit jedem Deploy weiter
   await sql`UPDATE deployments SET log = '' WHERE log <> '' AND project_id = (SELECT project_id FROM deployments WHERE id = ${id})
     AND id < (SELECT min(id) FROM (SELECT id FROM deployments WHERE project_id = (SELECT project_id FROM deployments WHERE id = ${id}) ORDER BY id DESC LIMIT 20) neu)`;
   // während des Builds gesperrt: die App ist trotzdem ausgerollt, auch wenn der Deploy scheiterte
   if (await isSuspended(userId)) await scaleApp(input.user, input.project, 0).catch((err) => console.error(`App von gesperrtem Konto ${input.user}/${input.project} läuft noch: ${(err as Error).message}`));
   // ein erfolgreicher Deploy hat die App mit voller Pod-Zahl ausgerollt, sie läuft also wieder
-  if (result.status === 'done') await sql`UPDATE projects SET stopped = false WHERE id = (SELECT project_id FROM deployments WHERE id = ${id})`;
+  if (result.status === 'done') await sql`UPDATE projects SET stopped = false, crash_mailed_at = NULL WHERE id = (SELECT project_id FROM deployments WHERE id = ${id})`;
   if (result.sha) {
     // nur für „Nutzung“; fehlt die Grösse, zählt das Image bis zum nächsten Deploy nicht zum Speicher
     await imageBytes(input.user, input.project, result.sha)

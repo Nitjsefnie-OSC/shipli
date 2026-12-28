@@ -259,8 +259,9 @@ spec:
               valueFrom: { secretKeyRef: { name: zot-read, key: auth, optional: true } }
             # mit Ziel prüft Shipli alle zehn Minuten, ob die Backups klappen (src/backup.ts)
             - { name: SHIPLI_BACKUP_TARGET, value: "${SHIPLI_BACKUP_TARGET}" }
-            # Mailversand für Backup-Alarm, „Passwort vergessen?“ und Registrierung mit Bestätigung; ohne Secret steht der
-            # Alarm nur in der Oberfläche, und es bleibt nur Einladung oder offene Registrierung
+            # Mailversand für Backup-Alarm, gescheiterte Deploys, abgestürzte Apps, „Passwort vergessen?“ und Registrierung
+            # mit Bestätigung; ohne Secret steht der Alarm nur in der Oberfläche, und es bleibt nur Einladung oder offene
+            # Registrierung
             - name: SHIPLI_SMTP_URL
               valueFrom: { secretKeyRef: { name: shipli-smtp, key: url, optional: true } }
             - name: SHIPLI_MAIL_FROM
