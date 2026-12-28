@@ -55,7 +55,7 @@ export async function watchCrashes(kc: KubeConfig): Promise<void> {
       RETURNING p.id, u.email, u.lang, u.mail_token, u.cpu_limit, u.memory_limit, u.storage_limit, u.max_projects, u.volume_limit`;
     if (!p) continue;
     const sent = await mail(p, (t) => [t('Shipli: {0} stürzt immer wieder ab', project),
-      t('{0}: {1}\n\nLog: {2}\n\nDiese Mail kommt höchstens einmal am Tag und nach einem neuen Deploy wieder.', project, t(crashMessage(app.lastState?.terminated, p)), link(`/projects/${p.id}?tab=logs`))])
+      t('{0}: {1}\n\nLog: {2}\n\nDiese Mail kommt höchstens einmal am Tag und nach einem neuen Deploy wieder.', project, t(crashMessage(app.lastState?.terminated, p)), link(`/projects/${p.id}?tab=logs&pod=${pod.metadata!.name}`))])
       .catch((err) => void console.warn(`Mail zum Absturz von ${user}/${project}: ${(err as Error).message}`));
     // nicht verschickt: die nächste Runde versucht es wieder
     if (!sent) await sql`UPDATE projects SET crash_mailed_at = NULL WHERE id = ${p.id}`;

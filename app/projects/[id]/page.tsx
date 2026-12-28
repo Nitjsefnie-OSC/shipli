@@ -15,7 +15,7 @@ import { listDomains } from '../../../src/domains.ts';
 import { getT } from '../../i18n.ts';
 import { LocalTime } from '../../lang.tsx';
 
-type Search = { error?: string; in?: string; value?: string; deployment?: string; saved?: string; tab?: string };
+type Search = { error?: string; in?: string; value?: string; deployment?: string; saved?: string; tab?: string; pod?: string };
 
 const TABS = ['uebersicht', 'deployments', 'logs', 'domains', 'env', 'build', 'ordner', 'datenbank', 'loeschen'] as const;
 type Tab = (typeof TABS)[number];
@@ -26,7 +26,7 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
   const t = await getT();
   const user = await requireUser();
   const { id } = await props.params;
-  const { error, in: section, value, deployment: selected, saved, tab: wanted } = await props.searchParams;
+  const { error, in: section, value, deployment: selected, saved, tab: wanted, pod } = await props.searchParams;
   const errorIn = (s?: string) => <ErrorBox error={section === s ? error : undefined} />;
   const project = await getProject(user.id, Number(id));
   // gelöschtes Projekt oder alter Tab: zurück zur Übersicht statt 404
@@ -43,14 +43,7 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
     ? [...(primary ? [{ label: 'Hauptdomain', url: `https://${primary.name}` }] : []), ...(hideAppUrl() ? [] : [{ label: 'Shipli-Adresse', url: project.url }])]
     : [];
   const shown = await getDeployment(user.id, Number(selected ?? deployments[0]?.id));
-  let runtime = '';
-  if (tab === 'logs') {
-    try {
-      runtime = (await runtimeLog(user.name, project.name)) || 'Noch keine Ausgabe.';
-    } catch {
-      runtime = 'Kein laufender Container gefunden.';
-    }
-  }
+  const runtime = tab === 'logs' ? await runtimeLog(user.name, project.name, pod).catch(() => undefined) : undefined;
 
   const card = (i: number) => ({ className: 'card rise mb-6 p-5', style: { ['--i' as string]: i } });
   const tabLink = (to: Tab, label: string, count?: number) => (
@@ -164,8 +157,29 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
           {tab === 'logs' && (
             <section {...card(1)}>
               <h2 className="label mb-1">{t('Laufzeit-Log')}</h2>
-              <p className="mb-3 text-sm text-muted">{t('Letzte 200 Zeilen des laufenden Containers.')} <a className="link" href="?tab=logs">{t('Neu laden')}</a></p>
-              <pre className="log">{t(runtime)}</pre>
+              <p className="mb-3 text-sm text-muted">{t('Letzte 200 Zeilen.')} <a className="link" href={`?tab=logs${runtime ? `&pod=${runtime.pod}` : ''}`}>{t('Neu laden')}</a></p>
+              {!runtime ? <pre className="log">{t('Kein laufender Container gefunden.')}</pre> : (
+                <>
+                  <ul className="rows mb-4 rounded-2xl border-2 border-line px-4">
+                    {runtime.pods.map((p) => (
+                      <li key={p.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-sm">
+                        <a className={`link min-w-0 flex-1 [overflow-wrap:anywhere] ${p.name === runtime.pod ? 'font-extrabold' : ''}`} href={`?tab=logs&pod=${p.name}`} aria-current={p.name === runtime.pod ? 'true' : undefined}>{p.name}</a>
+                        <span>{t(p.state)}</span>
+                        <span className="text-muted">{t('Neustarts: {0}', p.restarts)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {runtime.before && (
+                    <>
+                      <h3 className="label mb-2">{t('Vor dem letzten Neustart')}</h3>
+                      <p className="mb-2 text-sm text-muted">{t('Exit-Code {0}', runtime.before.exitCode)}{runtime.before.oom && t(', zu wenig RAM')}{runtime.before.at && <> · <LocalTime iso={runtime.before.at.toISOString()} /></>}</p>
+                      <pre className="log mb-4">{runtime.before.log || t('Keine Ausgabe.')}</pre>
+                      <h3 className="label mb-2">{t('Seither')}</h3>
+                    </>
+                  )}
+                  <pre className="log">{runtime.log || t('Noch keine Ausgabe.')}</pre>
+                </>
+              )}
             </section>
           )}
 
