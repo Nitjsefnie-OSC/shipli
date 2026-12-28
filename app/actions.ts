@@ -8,7 +8,7 @@ import { isLang, pickLang, translator } from '../src/i18n.ts';
 import { acceptInvite, adminContacts, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setMails, setRegistration, unsubscribe } from '../src/auth.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
-import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBranch, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBranch, setBuild, setEnv, setEnvs, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
 import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGoogleVerification, setPrimaryDomain, withWww } from '../src/domains.ts';
 import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
@@ -16,6 +16,7 @@ import { usage } from '../src/metrics.ts';
 import { sendTestAlarm } from '../src/cluster-alarm.ts';
 import { notFound } from 'next/navigation';
 import { errorText } from './error-text.ts';
+import { parseEnvFile } from '../src/env-file.ts';
 import { requireUser, sessionToken, setSessionCookie, takeSessionCookie } from './session.ts';
 
 const field = (form: FormData, name: string) => String(form.get(name) ?? '');
@@ -187,6 +188,18 @@ export async function setEnvAction(form: FormData) {
   const projectId = Number(field(form, 'projectId'));
   try {
     await setEnv(user.id, projectId, field(form, 'key').trim(), field(form, 'value'));
+  } catch (err) {
+    return withError(`/projects/${projectId}`, err, 'env');
+  }
+  redirect(`/projects/${projectId}?saved=env`);
+}
+
+/** Inhalt einer .env-Datei; die Vorschau dazu zeigt app/projects/[id]/env-import.tsx */
+export async function setEnvsAction(form: FormData) {
+  const user = await requireUser();
+  const projectId = Number(field(form, 'projectId'));
+  try {
+    await setEnvs(user.id, projectId, parseEnvFile(field(form, 'text')).env);
   } catch (err) {
     return withError(`/projects/${projectId}`, err, 'env');
   }

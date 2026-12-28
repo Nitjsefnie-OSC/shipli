@@ -49,7 +49,7 @@ What this does not cover: one VM has no failover (it can [grow to three](#after-
 - Connect a GitHub repo (private ones too), choose a branch per project or follow the default one, deploy on every push, no Dockerfile needed (Railpack), or build your own Dockerfile with path, context and stage
 - Roll back to an earlier deploy within seconds, without a new build. The registry keeps the images of about the last five commits per project
 - Per project: run it single (one pod) or in cluster mode (two pods on different nodes, survives a node outage and redeploys without downtime, no persistent folder)
-- A Postgres database per project with one click (CloudNativePG in the user's namespace, two instances with failover in cluster mode); its connection URL becomes an environment variable without Shipli ever showing or storing the password. Download all data as an SQL file whenever you like
+- A Postgres database per project with one click (CloudNativePG in the user's namespace, two instances with failover in cluster mode); its connection URL becomes an environment variable without Shipli ever showing or storing the password. Download all data as an SQL file whenever you like, or [import](#move-to-shipli) a dump or a database from another provider
 - Custom domains: Shipli shows the DNS records, checks them and gets the certificate itself, also behind the Cloudflare proxy (orange cloud, SSL mode "Full (strict)")
 - Redirect between `www` and the apex domain with one click
 - Google Search Console verification by uploading the HTML file
@@ -158,6 +158,30 @@ Set `SHIPLI_ALERT_URL` in `~/.config/shipli/shipli.env` and run `shipli update`.
 ### Backups
 
 Backups are off until you give Shipli an S3 bucket. Set `SHIPLI_BACKUP_TARGET` and `SHIPLI_BACKUP_ENDPOINT` in `~/.config/shipli/shipli.env`, put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)) and run `infra/manifests-sync.sh --apply` from `~/shipli/current`. Longhorn then saves all volumes hourly and daily, and the Shipli database is dumped every hour.
+
+## Move to Shipli
+
+You bring four things over: the repo, the variables, the database and the domain. Until the last step the old app keeps running and nothing changes for your visitors.
+
+1. **Repo:** create a project from the same GitHub repo. Shipli builds with Railpack or your Dockerfile, and the app has to listen on `$PORT`.
+2. **Database:** create one under "Database" in the project, large enough for old and new data. Then open "Import database" and either enter the connection URL of the old Postgres or upload a file: `.sql`, `.sql.gz` or the custom format of `pg_dump`. The import applies completely or not at all. A database that already has tables is only replaced after you type the project name.
+3. **Variables:** paste the whole `.env` file under "Variables" → "Many at once". Leave out the old `DATABASE_URL`: the app gets the new one from the database of the project.
+4. **Deploy** and test the app under its Shipli address.
+5. **Domain:** add it under "Domains" and set the DNS records Shipli shows you at your DNS provider. The certificate follows by itself.
+
+Whatever the old app writes after the import is missing in Shipli. If that matters, stop the old app, import once more, and only then switch the domain.
+
+| From | Variables | Database |
+|---|---|---|
+| **Vercel** | `vercel env pull .env.production --environment=production`. Vercel does not hand out variables marked as "Sensitive", enter those yourself | The connection string of your Neon database, without `-pooler` in the host name. Neon shows it when you turn off connection pooling |
+| **Railway** | The raw editor under "Variables" of the service | The variable `DATABASE_PUBLIC_URL` of the Postgres service. `DATABASE_URL` only works inside Railway |
+| **Heroku** | `heroku config -s -a <app> > .env` | `heroku config:get DATABASE_URL -a <app>`, or `heroku pg:backups:capture -a <app>` and `heroku pg:backups:download -a <app>`, then upload `latest.dump` |
+
+Any other Postgres up to version 18 works the same way if it is reachable from the internet over IPv4; otherwise upload a dump. From **Supabase** use the "Session pooler" URL. Shipli takes over your own tables, not Supabase Auth, Storage or Realtime, and refuses the import with a message if your tables depend on them.
+
+Roles, permissions, event triggers and publications of the old provider are left out, and so are extensions that only monitor it. If a table needs an extension Shipli does not have, the import stops and names it.
+
+Shipli keeps the connection URL only as a secret of the import job and deletes it once the job runs. The job lives in your namespace and has the same network rules as your apps, so it cannot reach private networks. MCP can set many variables at once, but takes no connection URLs.
 
 ## How it works
 

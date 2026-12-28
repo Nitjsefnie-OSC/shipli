@@ -4,7 +4,7 @@ import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelconte
 import { z } from 'zod';
 import { sql } from './db.ts';
 import { clientIp, userByApiToken, type TokenUser } from './auth.ts';
-import { createProject, getDeployment, getProject, listDeployments, listEnvKeys, listProjects, rollbackTargets, setBranch, setEnv, setStopped, startDeploy, startRollback, unsetEnv } from './projects.ts';
+import { createProject, getDeployment, getProject, listDeployments, listEnvKeys, listProjects, rollbackTargets, setBranch, setEnv, setEnvs, setStopped, startDeploy, startRollback, unsetEnv } from './projects.ts';
 import { runtimeLog } from './deploy.ts';
 import { createDatabase, databaseState, DB_MAX_MIB, DB_MIN_MIB, getDatabase, isReady, setDatabaseEnv } from './databases.ts';
 import { addDomains, checkDomains, googleFileFromContent, listDomains, normalizeDomain, setGoogleVerification, setPrimaryDomain, withWww, type DomainState } from './domains.ts';
@@ -213,6 +213,14 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
     value: z.string(),
   }, async ({ project_id, key, value }) => {
     await setEnv(user.id, project_id, key.trim(), value);
+    return envResult(user, project_id);
+  });
+
+  tool('set_envs', 'Sets several environment variables at once, all or none; others stay as they are. Returns only the names of all variables, never values. Takes effect with the next deploy.', {
+    project_id: projectId,
+    variables: z.record(z.string(), z.string()).describe('Name to value, e.g. {"API_KEY": "…", "NODE_ENV": "production"}'),
+  }, async ({ project_id, variables }) => {
+    await setEnvs(user.id, project_id, variables);
     return envResult(user, project_id);
   });
 

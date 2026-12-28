@@ -459,6 +459,105 @@ export const EN: Record<string, string> = {
   'Der Download ist nicht rechtzeitig gestartet. Versuch es in zwei Minuten nochmals.': 'The download did not start in time. Try again in two minutes.',
   'Der Dump ist gescheitert: {0}': 'The dump failed: {0}',
   'Adresse der Kubernetes-API nicht gefunden': 'Address of the Kubernetes API not found',
+  // Import (src/db-import.ts, src/db-load.ts)
+  'Datenbank importieren': 'Import database',
+  'Übernimmt alle Daten aus einer Datei oder direkt von einem anderen Anbieter. Der Import gilt ganz oder gar nicht: scheitert er, bleibt alles, wie es war. Stoppe die App so lange, sie wartet sonst auf die gesperrten Tabellen. Braucht währenddessen 256 MiB RAM aus deiner Grenze.':
+    'Brings in all data from a file or directly from another provider. The import applies completely or not at all: if it fails, everything stays as it was. Stop the app in the meantime, otherwise it waits for the locked tables. Uses 256 MiB of your RAM limit while it runs.',
+  'Lädt hoch: {0} von {1}': 'Uploading: {0} of {1}',
+  'Spielt ein, bisher {0} SQL': 'Importing, {0} of SQL so far',
+  'Baut Indexe und schliesst ab': 'Building indexes and finishing',
+  'Startet, das dauert bis zu einer Minute': 'Starting, this takes up to a minute',
+  'Lass diese Seite offen.': 'Keep this page open.',
+  'Hochgeladen': 'Uploaded',
+  'Import fertig: {0} SQL eingespielt.': 'Import finished: {0} of SQL imported.',
+  'Die Datenbank ist unverändert.': 'The database is unchanged.',
+  'Weggelassen, weil es zum alten Anbieter gehört oder hier nicht geht: {0}': 'Left out because it belongs to the old provider or does not work here: {0}',
+  'Verbindung unterbrochen, der Import läuft weiter.': 'Connection lost, the import continues.',
+  'Datei': 'File',
+  'Verbindungs-URL': 'Connection URL',
+  '.sql, .sql.gz oder Custom-Format von pg_dump (.dump)': '.sql, .sql.gz or the custom format of pg_dump (.dump)',
+  'URL der anderen Postgres-Datenbank': 'URL of the other Postgres database',
+  'Geht mit Neon (Vercel), Railway, Heroku, Render, Supabase und jeder anderen, die aus dem Internet erreichbar ist. Shipli braucht die URL nur für diesen Import und löscht sie, sobald er läuft. Dort ändert sich nichts. Was die alte App nach dem Start noch schreibt, fehlt hier.':
+    'Works with Neon (Vercel), Railway, Heroku, Render, Supabase and any other that is reachable from the internet. Shipli needs the URL only for this import and deletes it once it runs. Nothing changes over there. Whatever the old app writes after the start is missing here.',
+  'Ersetzt die Datenbank vollständig, alle Tabellen darin gehen verloren. Lade sie vorher herunter, wenn du sie noch brauchst. Zum Bestätigen':
+    'Replaces the database completely, all tables in it are lost. Download it first if you still need it. Type',
+  'Importieren': 'Import',
+  'Importiert …': 'Importing …',
+  'Zum Ersetzen genau "{0}" eintippen': 'To replace it, type exactly "{0}"',
+  'Zuerst eine Datei auswählen': 'Choose a file first',
+  'Der Import braucht {0} MiB RAM und etwas CPU aus deiner Grenze, so viel ist nicht frei. Stoppe die App so lange, oder frag den Admin nach mehr.':
+    'The import needs {0} MiB RAM and some CPU from your limit, and that much is not free. Stop the app in the meantime, or ask the admin for more.',
+  'Für diese Datenbank läuft schon ein Import': 'An import into this database is already running',
+  'Kubernetes nimmt das Secret nicht an ({0})': 'Kubernetes does not accept the secret ({0})',
+  'keine Verbindung': 'no connection',
+  'Der Import ist nicht rechtzeitig gestartet. Versuch es später nochmals.': 'The import did not start in time. Try again later.',
+  'Die Verbindungs-URL beginnt mit postgres:// oder postgresql://': 'The connection URL starts with postgres:// or postgresql://',
+  'Die Verbindungs-URL ist unvollständig. Sie braucht User, Passwort, Adresse und Datenbank; Sonderzeichen im Passwort als %40 usw. schreiben.':
+    'The connection URL is incomplete. It needs user, password, address and database; write special characters in the password as %40 and so on.',
+  'Shipli erreicht nur IPv4-Adressen. Nimm eine Adresse mit IPv4 oder lade eine Datei hoch.': 'Shipli only reaches IPv4 addresses. Use an address with IPv4 or upload a file.',
+  'Die Adresse in der Verbindungs-URL ist ungültig': 'The address in the connection URL is invalid',
+  'Diese Adresse gilt nur im Netz des Anbieters. Nimm die öffentliche URL (Railway: DATABASE_PUBLIC_URL, Render: External Database URL) oder lade eine Datei hoch.':
+    'This address only works inside the network of the provider. Use the public URL (Railway: DATABASE_PUBLIC_URL, Render: External Database URL) or upload a file.',
+  'Diese URL geht über einen Pooler, damit geht kein Export. Nimm bei Neon die URL ohne „-pooler“, bei Supabase den „Session pooler“ (Port 5432).':
+    'This URL goes through a pooler, which cannot be exported from. For Neon use the URL without “-pooler”, for Supabase the “Session pooler” (port 5432).',
+  'Das Hochladen brach ab. Lass die Seite offen, bis die ganze Datei oben ist.': 'The upload stopped. Keep the page open until the whole file is uploaded.',
+  'Die Datei ist grösser als die Datenbank ({0}). Leg die Datenbank grösser an.': 'The file is larger than the database ({0}). Create a larger database.',
+  'Der Platz reicht nicht: alte und neue Daten zusammen dürfen während des Imports höchstens {0} brauchen, der Rest gehört dem Protokoll von Postgres. Leg die Datenbank neu und grösser an.':
+    'Not enough space: old and new data together may use at most {0} during the import, the rest belongs to the log of Postgres. Create the database again with a larger size.',
+  'Der Import dauerte länger als zwei Stunden und wurde abgebrochen.': 'The import took longer than two hours and was cancelled.',
+  'Der Import brauchte mehr RAM, als er hat, zum Beispiel für eine sehr lange Zeile. Exportiere im Custom-Format (pg_dump --format=custom).':
+    'The import needed more RAM than it has, for example for a very long line. Export in the custom format (pg_dump --format=custom).',
+  'Der Server hat den Import beendet, zum Beispiel für ein Update. Versuch es nochmals.': 'The server ended the import, for example for an update. Try again.',
+  'Die Datenbank antwortete am Schluss nicht mehr. Entweder ist alles neu oder alles wie vorher: schau in deiner App nach, bevor du es nochmals versuchst.':
+    'The database did not answer at the end. Either everything is new or everything is as before: check in your app before you try again.',
+  'Die Datei hört mittendrin auf oder ist beschädigt. Exportiere sie nochmals.': 'The file ends in the middle or is damaged. Export it again.',
+  'Die Datei ist leer': 'The file is empty',
+  'Die Datei ist in UTF-16, das macht die PowerShell mit „>“. Exportiere mit pg_dump --file=dump.sql.': 'The file is in UTF-16, which PowerShell does with “>”. Export with pg_dump --file=dump.sql.',
+  'Das ist eine Zip-Datei. Entpacke sie zuerst.': 'This is a zip file. Unpack it first.',
+  'Das ist ein Dump von MySQL oder MariaDB, Shipli hat nur Postgres.': 'This is a dump of MySQL or MariaDB, Shipli only has Postgres.',
+  'Das ist ein Dump des ganzen Servers (pg_dumpall). Exportiere nur deine Datenbank mit pg_dump.': 'This is a dump of the whole server (pg_dumpall). Export only your database with pg_dump.',
+  'Dieses Format kennt Shipli nicht. Es gehen .sql, .sql.gz und das Custom-Format von pg_dump (.dump).': 'Shipli does not know this format. It takes .sql, .sql.gz and the custom format of pg_dump (.dump).',
+  'Die Datei stammt von einem neueren pg_dump, als Shipli es kennt. Exportiere sie als SQL (pg_dump --format=plain).': 'The file comes from a newer pg_dump than Shipli knows. Export it as SQL (pg_dump --format=plain).',
+  'pg_restore kann die Datei nicht lesen: {0}': 'pg_restore cannot read the file: {0}',
+  'Der Import ist gescheitert. Versuch es nochmals oder frag den Admin.': 'The import failed. Try again or ask the admin.',
+  'Die andere Datenbank lehnt User oder Passwort ab': 'The other database rejects the user or password',
+  'Die Adresse der anderen Datenbank gibt es nicht': 'The address of the other database does not exist',
+  'Die andere Datenbank kann keine Verschlüsselung. Häng ?sslmode=disable an die URL, dann gehen die Daten unverschlüsselt durchs Internet, oder lade eine Datei hoch.':
+    'The other database does not support encryption. Add ?sslmode=disable to the URL, then the data goes unencrypted through the internet, or upload a file.',
+  'Das Zertifikat der anderen Datenbank lässt sich nicht prüfen. Nimm sslmode=require statt verify-full, wenn du dem Weg dorthin traust.':
+    'The certificate of the other database cannot be verified. Use sslmode=require instead of verify-full if you trust the way there.',
+  'Die andere Datenbank ist nicht erreichbar. Sie muss aus dem Internet über IPv4 offen sein, private Netze sperrt Shipli. Bei Supabase geht nur der „Session pooler“.':
+    'The other database is not reachable. It has to be open to the internet over IPv4, Shipli blocks private networks. For Supabase only the “Session pooler” works.',
+  'Die andere Datenbank läuft mit einer neueren Version als Postgres 18. Lade eine SQL-Datei hoch.': 'The other database runs a newer version than Postgres 18. Upload an SQL file.',
+  'Dem User der anderen Datenbank fehlen Rechte zum Exportieren: {0}': 'The user of the other database lacks permissions to export: {0}',
+  'Der Export der anderen Datenbank ist gescheitert: {0}': 'The export of the other database failed: {0}',
+  'Die Datenbank ist nicht leer. Der Import ersetzt alles darin: bestätige das mit dem Namen des Projekts.': 'The database is not empty. The import replaces everything in it: confirm that with the name of the project.',
+  'Die Datei enthält mittendrin ein COMMIT. Shipli spielt alles auf einmal ein, damit bei einem Fehler nichts verloren geht: nimm BEGIN und COMMIT heraus oder exportiere mit pg_dump.':
+    'The file contains a COMMIT in the middle. Shipli imports everything at once so that nothing is lost on an error: remove BEGIN and COMMIT or export with pg_dump.',
+  'Die Datei enthält mittendrin ein ROLLBACK. Nimm es heraus oder exportiere mit pg_dump.': 'The file contains a ROLLBACK in the middle. Remove it or export with pg_dump.',
+  'Die Datei enthält psql-Befehle (\\connect, \\copy, \\i …), die gehen hier nicht. Exportiere mit pg_dump.': 'The file contains psql commands (\\connect, \\copy, \\i …), which do not work here. Export with pg_dump.',
+  'Deine App benutzt die Datenbank gerade. Stoppe die App und versuch es nochmals.': 'Your app is using the database right now. Stop the app and try again.',
+  'Der Platz der Datenbank reicht nicht. Leg sie grösser an.': 'The database does not have enough space. Create a larger one.',
+  'Die Datei braucht die Postgres-Extension {0}, die gibt es in Shipli nicht. Exportiere ohne die Tabellen, die sie brauchen.': 'The file needs the Postgres extension {0}, which Shipli does not have. Export without the tables that need it.',
+  'Die Datei braucht den Typ {0}, aber die Extension dazu fehlt im Export. Exportiere die ganze Datenbank statt nur ein Schema.': 'The file needs the type {0}, but its extension is missing from the export. Export the whole database instead of just one schema.',
+  'Der Dump hängt an {0}, das gibt es nur bei Supabase. Shipli übernimmt nur deine eigenen Tabellen: entferne vor dem Export Fremdschlüssel und Policies, die darauf zeigen, und exportiere mit pg_dump --schema=public.':
+    'The dump depends on {0}, which only exists at Supabase. Shipli only takes over your own tables: before the export, remove foreign keys and policies that point to it, and export with pg_dump --schema=public.',
+  'Postgres hat die Daten abgelehnt: {0}': 'Postgres rejected the data: {0}',
+
+  // Viele Variablen auf einmal
+  'Viele auf einmal': 'Many at once',
+  'Inhalt einer .env-Datei': 'Content of a .env file',
+  'Vorschau': 'Preview',
+  'wird überschrieben': 'will be overwritten',
+  'Bleibt weg, das setzt Shipli selbst: {0}': 'Left out, Shipli sets this itself: {0}',
+  '{0} kommt aus der Datenbank dieses Projekts, sobald die App läuft. Beim Build gilt aber der Wert von hier: lösche die Zeile, wenn sie noch auf den alten Anbieter zeigt.':
+    '{0} comes from the database of this project once the app runs. During the build the value from here applies though: delete the line if it still points to the old provider.',
+  'Alle speichern': 'Save all',
+  'Zeile {0}: erwartet wird NAME=Wert': 'Line {0}: expected NAME=value',
+  'Zeile {0}: Namen bestehen aus Buchstaben, Ziffern und _, nicht mit einer Ziffer am Anfang': 'Line {0}: names consist of letters, digits and _, not starting with a digit',
+  'Zeile {0}: das Anführungszeichen am Schluss fehlt': 'Line {0}: the closing quotation mark is missing',
+  'Keine Variablen gefunden': 'No variables found',
+  'Wert von {0} ist zu lang (höchstens 32 KB)': 'The value of {0} is too long (at most 32 KB)',
 
   // Projekt löschen
   'Projekt löschen': 'Delete project',
