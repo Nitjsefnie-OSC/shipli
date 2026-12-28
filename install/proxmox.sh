@@ -141,7 +141,7 @@ ask_hosts() {
   local from=$1 to=$2 hosts=() ids=() add h host i id hint
   while read -r h; do hosts+=("$h"); done < <(pve_hosts)
   read -ra add <<<"${SHIPLI_ADD_PVE_HOSTS:-}"
-  hint=${hosts[*]:+ (in this cluster: ${hosts[*]})}
+  hint=""; [ ${#hosts[@]} -lt 2 ] || hint=" (in this cluster: ${hosts[*]})"
   for h in ${pve[@]+"${pve[@]}"}; do ids+=("$(machine_id "$h")"); done
   for ((i = from; i <= to; i++)); do
     while :; do
@@ -247,6 +247,7 @@ You need the address for Shipli (e.g. shipli.example.com) and, for three VMs, th
     SHIPLI_ADD_PVE_HOSTS=${SHIPLI_ADD_PVE_HOSTS:-${SHIPLI_PVE_HOSTS:-}} ask_hosts 1 "$mode"
   fi
 
+  echo "Looking at network and storage …"
   read -r bridge vlan gw prefix dns < <(host_net "${pve[0]}") || true
   # die VMs in einem anderen Netz als der Host: dessen Werte helfen nicht
   if [ ${#nodes[@]} -gt 0 ] && ! { is_ip "$gw" && [ "$prefix" != - ] && same_net "${nodes[0]}" "$gw" "$prefix"; }; then
