@@ -39,7 +39,7 @@ function install(t: { after(fn: () => void): void }, stubs: Record<string, strin
     chmodSync(join(home, 'bin', name), 0o755);
   }
   const r = spawnSync(realBash, ['install/proxmox.sh'], {
-    env: { PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, SHIPLI_ENV: file, ...env }, encoding: 'utf8', input: answers.join('\n') + '\n', timeout: 60_000,
+    env: { NODE_ENV: 'test', PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, SHIPLI_ENV: file, ...env }, encoding: 'utf8', input: answers.join('\n') + '\n', timeout: 60_000,
   });
   return { out: r.stdout + r.stderr, status: r.status, calls: readFileSync(join(home, 'calls'), 'utf8'), config: existsSync(file) ? readFileSync(file, 'utf8') : '' };
 }
