@@ -59,6 +59,7 @@ k apply -f - <<<"$manifest" | grep -v unchanged || true
 # beim ersten Mal kommen Longhorn-Volume und Image dazu, das dauert länger
 k -n shipli-system rollout status deploy/shipli --timeout="${SHIPLI_ROLLOUT_TIMEOUT:-300s}"
 k -n shipli-system rollout status deploy/zot-sync --timeout=120s
+k -n shipli-system rollout status deploy/wiederherstellen --timeout=120s
 # zot startet erst, wenn zot-sync sein Secret zot-zugang angelegt hat (zwei Instanzen, vor Dezember 2026 ein StatefulSet)
 for z in $(k -n zot get deploy,statefulset -o name); do k -n zot rollout status "$z" --timeout="${SHIPLI_ROLLOUT_TIMEOUT:-300s}"; done
 if [ $migrate = 1 ]; then

@@ -8,6 +8,7 @@
 #   shipli update [version]   neue Version ausrollen (Standard: neuestes Release)
 #   shipli add-node           von 1 auf 3 Nodes (HA)
 #   shipli add-disk <GB>      jeder Node eine Disk dieser Grösse für Longhorn anhängen
+#   shipli restore …          Backups zurückholen (install/restore.sh)
 # Alles ist erneut aufrufbar: fertige Schritte werden übersprungen. Ohne Fragen: Werte als SHIPLI_* setzen und SHIPLI_YES=1.
 set -euo pipefail
 # ein Fork bleibt beim update ein Fork
@@ -248,7 +249,7 @@ Left to do so it works from outside:
   The certificate follows by itself once both are correct. Then create the GitHub App under “New project”
   and invite friends under “Users”.
 
-Manage with: shipli update | shipli add-node | shipli add-disk <GB>
+Manage with: shipli update | shipli add-node | shipli add-disk <GB> | shipli restore
 Configuration and secrets are in $state/, back that folder up.
 Backups of apps and databases are off until you set a target: see SHIPLI_BACKUP_TARGET in install/shipli.env.example.
 EOF
@@ -280,6 +281,7 @@ case $cmd in
     save
     ln -sfn "$src" "$HOME/shipli/current"
     ;;
+  restore) exec "$src/install/restore.sh" "${@:2}" ;;
   add-node)
     load
     case ${#nodes[@]} in

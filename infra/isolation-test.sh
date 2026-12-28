@@ -155,5 +155,22 @@ muss_scheitern "Shipli-SA: Endpunkte in default auflisten" kubectl auth can-i li
 muss_scheitern "zot-sync: Secrets in shipli-system lesen" kubectl auth can-i get secrets -n shipli-system --as=system:serviceaccount:shipli-system:zot-sync --quiet
 muss_scheitern "zot-sync: andere Secrets in zot ändern" kubectl auth can-i update secret/evil -n zot --as=system:serviceaccount:shipli-system:zot-sync --quiet
 
+# der Dienst, der Backups zurückholt: RBAC erlaubt ihm PVs clusterweit, die Admission-Policy nur für eigene Volumes und User
+wh=system:serviceaccount:shipli-system:wiederherstellen
+pv() { printf '{"apiVersion":"v1","kind":"PersistentVolume","metadata":{"name":"%s"},"spec":{"capacity":{"storage":"1Gi"},"accessModes":["ReadWriteOnce"],"persistentVolumeReclaimPolicy":"Retain","claimRef":{"namespace":"%s","name":"evil"},%s}}' "$1" "$2" "$3"; }
+csi() { printf '"csi":{"driver":"driver.longhorn.io","volumeHandle":"%s"}' "$1"; }
+muss_scheitern "wiederherstellen: Secrets lesen" kubectl auth can-i get secrets -n "$ns" --as="$wh" --quiet
+muss_scheitern "wiederherstellen: Volumes von Longhorn ändern" kubectl auth can-i patch volumes.longhorn.io -n longhorn-system --as="$wh" --quiet
+muss_scheitern "wiederherstellen: PV mit hostPath" kubectl create --as="$wh" --dry-run=server -f - <<<"$(pv shipli-r-evil "$ns" '"hostPath":{"path":"/"}')"
+muss_scheitern "wiederherstellen: PV für shipli-system" kubectl create --as="$wh" --dry-run=server -f - <<<"$(pv shipli-r-evil shipli-system "$(csi shipli-r-evil)")"
+muss_scheitern "wiederherstellen: PV auf ein bestehendes Volume" kubectl create --as="$wh" --dry-run=server -f - <<<"$(pv shipli-r-evil "$ns" "$(csi pvc-fremd)")"
+muss_scheitern "wiederherstellen: PVC in shipli-system löschen" kubectl -n shipli-system delete pvc shipli-db-1 --as="$wh" --dry-run=server
+muss_scheitern "wiederherstellen: Datenbank von Shipli löschen" kubectl -n shipli-system delete clusters.postgresql.cnpg.io shipli-db --as="$wh" --dry-run=server
+muss_scheitern "wiederherstellen: Secret einer App löschen" kubectl -n "$ns" delete secret "$project-env" --as="$wh" --dry-run=server
+db_pv=$(kubectl -n shipli-system get pvc shipli-db-1 -o jsonpath='{.spec.volumeName}' 2>/dev/null || true)
+[ -z "$db_pv" ] || muss_scheitern "wiederherstellen: PV der Shipli-Datenbank ändern" kubectl patch pv "$db_pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' --as="$wh" --dry-run=server
+# und was er braucht, muss gehen, sonst scheitert jedes Zurückholen erst am User
+if kubectl create --as="$wh" --dry-run=server -f - <<<"$(pv shipli-r-probe "$ns" "$(csi shipli-r-probe)")" >/dev/null; then echo "ok  erlaubt  wiederherstellen: eigenes PV"; else echo "FEHLER  abgelehnt  wiederherstellen: eigenes PV"; fail=1; fi
+
 [ $fail = 0 ] && echo "Alles wie erwartet" || echo "Abweichungen gefunden (FEHLER oben)" >&2
 exit $fail

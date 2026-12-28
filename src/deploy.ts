@@ -733,7 +733,7 @@ export async function deploy(input: DeployInput, out: NodeJS.WritableStream = pr
     if (input.volume && Date.now() - applied > 60_000) {
       const pvc = await core.readNamespacedPersistentVolumeClaim({ name: volumeOf(input.project), namespace });
       if (pvc.status?.phase !== 'Bound') throw new Error('Im Cluster ist gerade kein Platz für deinen Ordner. Frag den Admin.');
-      if (await volumeFaulted(objects, pvc.spec?.volumeName)) throw new Error('Dein Ordner ist ausgefallen, keine seiner Kopien ist lesbar. Frag den Admin, er kann ihn aus dem Backup zurückholen.');
+      if (await volumeFaulted(objects, pvc.spec?.volumeName)) throw new Error('Dein Ordner ist ausgefallen, keine seiner Kopien ist lesbar. Gibt es unter „Speicher“ ein Backup, hol es dort zurück, sonst frag den Admin.');
     }
     // z. B. Quota voll oder Pod verstösst gegen PSA: sonst nur eine stumme Zeitüberschreitung. Stoppt die alte
     // Version zuerst, belegt ihr Pod die Quota noch, bis er weg ist; so lange ist ReplicaFailure kein Fehler

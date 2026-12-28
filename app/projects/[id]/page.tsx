@@ -15,13 +15,15 @@ import { listDomains } from '../../../src/domains.ts';
 import { getT } from '../../i18n.ts';
 import { LocalTime } from '../../lang.tsx';
 import { DownloadDatabase } from './download.tsx';
+import { Backups } from './backups.tsx';
+import { backupsEnabled, lastRestore, listBackups } from '../../../src/restore.ts';
 
 type Search = { error?: string; in?: string; value?: string; deployment?: string; saved?: string; tab?: string; pod?: string };
 
 const TABS = ['uebersicht', 'deployments', 'logs', 'domains', 'env', 'build', 'ordner', 'datenbank', 'loeschen'] as const;
 type Tab = (typeof TABS)[number];
 // Fehler (in=…) und Rückmeldungen (saved=…) der Formulare öffnen den Reiter, in dem das Formular steht
-const TAB_OF: Record<string, Tab> = { google: 'domains', 'google-weg': 'domains' };
+const TAB_OF: Record<string, Tab> = { google: 'domains', 'google-weg': 'domains', 'ordner-backup': 'ordner', 'datenbank-backup': 'datenbank' };
 
 export default async function ProjectPage(props: { params: Promise<{ id: string }>; searchParams: Promise<Search> }) {
   const t = await getT();
@@ -37,6 +39,8 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
   const [deployments, envKeys, domains, db] = await Promise.all([listDeployments(user.id, project.id), listEnvKeys(user.id, project.id), listDomains(user.id, project.id), getDatabase(user.id, project.id)]);
   // Stand nur im Reiter abfragen, sonst kostet jede Seite einen Aufruf an die API
   const dbState = tab === 'datenbank' && db ? await databaseState(user.name, project.name).catch(() => undefined) : undefined;
+  const kind = tab === 'datenbank' ? 'database' : tab === 'ordner' && project.replicas === 1 ? 'folder' : undefined;
+  const [backups, restore] = kind ? await Promise.all([listBackups(user.id, project.id, kind), lastRestore(user.id, project.id, kind)]) : [[], undefined];
   const rollback = tab === 'deployments' && deployments[0]?.status !== 'building' ? await rollbackTargets(user, project.id) : [];
   // Hauptdomain erst zeigen, wenn ihr Zertifikat angelegt ist (vorher antwortet sie nicht über HTTPS)
   const primary = domains.find((d) => d.is_primary && d.status === 'cert');
@@ -358,6 +362,12 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
                 </>
               )}
             </section>
+          )}
+
+          {kind && (
+            <Backups key={kind} projectId={project.id} project={project.name} kind={kind} enabled={backupsEnabled()} exists={kind === 'folder' ? !!project.volume_mib : !!db}
+              backups={backups.map((b) => ({ source: b.source, at: b.at.toISOString(), kept: b.kept }))} initial={restore && { ...restore, at: restore.at.toISOString() }}
+              error={section === `${tab}-backup` ? error : undefined} />
           )}
 
           {tab === 'loeschen' && (

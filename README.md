@@ -48,6 +48,7 @@ What this does not cover: one VM has no failover (it can [grow to three](#after-
 - Roll back to an earlier deploy within seconds, without a new build. The registry keeps the images of about the last five commits per project
 - Per project: run it single (one pod) or in cluster mode (two pods on different nodes, survives a node outage and redeploys without downtime, no persistent folder)
 - A Postgres database per project with one click (CloudNativePG in the user's namespace, two instances with failover in cluster mode); its connection URL becomes an environment variable without Shipli ever showing or storing the password. Download all data as an SQL file whenever you like
+- With an S3 bucket, hourly and daily backups; owners restore the folder or database of a project themselves
 - Custom domains: Shipli shows the DNS records, checks them and gets the certificate itself, also behind the Cloudflare proxy (orange cloud, SSL mode "Full (strict)")
 - Redirect between `www` and the apex domain with one click
 - Google Search Console verification by uploading the HTML file
@@ -102,6 +103,7 @@ Then point an A record for the Shipli host to your public IP. The certificate fo
 | `shipli update [version]` | rolls out a new release (default: the latest), waits for running builds first. Does not update k3s or Ubuntu packages |
 | `shipli add-node` | grows a single node to three (HA) and moves Longhorn to three replicas |
 | `shipli add-disk <GB>` | attaches a disk of that size to every node and adds it to Longhorn |
+| `shipli restore …` | brings back a project, the Shipli database or everything from the backups, see [Restore](#restore) |
 
 Configuration and secrets (k3s token, registry passwords, initial admin password) live in `~/.config/shipli/` on the machine where you ran the installer. Back that folder up. `data-key` in it encrypts the environment variables and GitHub keys in the Shipli database: without this key they cannot be recovered from a backup. Before you go back to a release older than this encryption, run `kubectl -n shipli-system exec deploy/shipli -- node scripts/seal.ts open`.
 
@@ -125,7 +127,55 @@ Without it, the admin creates the links under "Users" and passes them on.
 
 ### Backups
 
-Backups are off until you give Shipli an S3 bucket. Set `SHIPLI_BACKUP_TARGET` and `SHIPLI_BACKUP_ENDPOINT` in `~/.config/shipli/shipli.env`, put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)) and run `infra/manifests-sync.sh --apply` from `~/shipli/current`. Longhorn then saves all volumes hourly and daily, and the Shipli database is dumped every hour.
+Backups are off until you give Shipli an S3 bucket. Set `SHIPLI_BACKUP_TARGET` and `SHIPLI_BACKUP_ENDPOINT` in `~/.config/shipli/shipli.env`, put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)) and run `infra/manifests-sync.sh --apply` from `~/shipli/current`, then `shipli update` so that the interface knows about it. Longhorn then saves all volumes hourly and daily, and the Shipli database is dumped every hour.
+
+Keep a copy of `~/.config/shipli/` somewhere else too. It is not in the bucket, and without `data-key` and `backup-s3` from it you cannot rebuild the cluster.
+
+### Restore
+
+All times are UTC. A restore never overwrites a volume: Shipli loads the backup into a new one, stops the app, swaps the two and starts the app again. If that fails, the previous volume goes back. After a success it stays for seven days and can be swapped back the same way.
+
+**One project.** The owner does it in the project under "Storage" or "Database": choose a backup, type the project name. Everything written since that backup is gone afterwards. The admin can do the same:
+
+```sh
+shipli restore list                                         # projects with backups
+shipli restore anna/blog database                           # backups of this database
+shipli restore anna/blog database 2026-12-01T10:00Z         # or: latest
+shipli restore anna/blog folder latest
+```
+
+Backups belong to the project, not to its name. When a project is deleted, nobody can restore its backups any more, not even with a new project of the same name.
+
+**The Shipli database** (users, projects, variables, domains). The interface is offline for a few minutes, apps keep running:
+
+```sh
+shipli restore shipli-db                      # list
+shipli restore shipli-db 2026-12-01T10:00Z
+shipli restore shipli-db undo                 # back to the state before
+```
+
+Projects created after that backup disappear from the interface, but their apps stay in the cluster. Delete them with `kubectl` or create the projects again.
+
+**The whole cluster on new VMs.** You need the bucket and your copy of `~/.config/shipli/`.
+
+1. Make sure the old VMs are gone or switched off for good: two clusters must not write to the same bucket.
+2. Put the folder back to `~/.config/shipli/` on the machine that runs the installer. In `shipli.env`, change `SHIPLI_NODES`, `SHIPLI_PVE_HOSTS` and `SHIPLI_VMIDS` if the new VMs get other addresses, hosts or IDs. Leave `data-key`, `backup-s3` and `SHIPLI_BACKUP_*` as they are.
+3. Install the version that was running (`SHIPLI_VERSION` in `shipli.env`). The installer finds the configuration and asks nothing:
+   ```sh
+   export SHIPLI_VERSION=$(sed -n 's/^SHIPLI_VERSION=//p' ~/.config/shipli/shipli.env)
+   bash -c "$(curl -fsSL "https://raw.githubusercontent.com/lueli11/shipli/$SHIPLI_VERSION/install/proxmox.sh")"
+   ```
+4. Wait about ten minutes until Longhorn has read the bucket, then restore the database. Take the newest line that says `earlier cluster`; the lines with `this cluster` are the new, empty database:
+   ```sh
+   shipli restore shipli-db
+   shipli restore shipli-db <time>
+   ```
+5. Restore all folders and databases. Shipli then builds every app again from GitHub, because the registry starts empty:
+   ```sh
+   shipli restore all
+   ```
+   It skips what is already there, so you can run it again if something failed.
+6. Create the secret `shipli-smtp` again if you use [mail](#mail). If the ingress IP or your public IP changed, adjust the port forwarding and DNS. Certificates follow by themselves; for a domain without one, open "Domains" in the project.
 
 ## How it works
 
@@ -144,7 +194,7 @@ flowchart LR
 
 - **Builds** run as Kubernetes jobs in `shipli-builds` with rootless BuildKit and Railpack, and push to zot. Each user has their own zot account that can only write `<user>/**`. `scripts/zot-sync.ts` maintains these accounts under its own service account.
 - **Apps** run in `shipli-u-<user>` with Pod Security `restricted`, a ResourceQuota and a NetworkPolicy. Apps cannot reach other users, the nodes, the Kubernetes API or private networks. The cluster is IPv4 only; `infra/node-firewall.sh` blocks IPv6 between pods on every node, because network policies do not cover it there.
-- **Shipli itself** may only write into `shipli-u-*` and `shipli-builds`, enforced by a ValidatingAdmissionPolicy. It cannot read any secret. `infra/isolation-test.sh <user> <project>` checks all of this from inside a user's namespace.
+- **Shipli itself** may only write into `shipli-u-*` and `shipli-builds`, enforced by a ValidatingAdmissionPolicy. It cannot read any secret. Restoring backups is the job of a separate service (`scripts/restore-service.ts`) with its own account and policy: it checks again that a backup belongs to the project, and the S3 keys never leave Longhorn's namespace. `infra/isolation-test.sh <user> <project>` checks all of this from inside a user's namespace.
 - **The UI** is Next.js with Postgres, both in `shipli-system`, stored on Longhorn.
 
 ## Development

@@ -257,3 +257,42 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS mail_token text NOT NULL DEFAULT repl
 
 -- Grenzen, die der Admin beim Freigeben einer Anfrage wählt (Spalten *_limit und max_projects von users); NULL: Standard
 ALTER TABLE invites ADD COLUMN IF NOT EXISTS limits jsonb;
+
+-- Wiederherstellen aus Backups (src/restore.ts, scripts/restore-service.ts). Welches Longhorn-Volume je zu welchem Projekt
+-- gehörte: Volume-Namen sind einmalig, Projektnamen nicht. Mit dem Projekt gehen die Zeilen, und danach kann niemand mehr
+-- seine Backups zurückholen, auch nicht über ein neues Projekt mit demselben Namen
+CREATE TABLE IF NOT EXISTS project_volumes (
+  volume text PRIMARY KEY,
+  project_id int NOT NULL REFERENCES projects ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('folder', 'database')),
+  replaced_at timestamptz,           -- beim Zurückholen ausgetauscht; spätere Backups zeigen den Stand von da
+  kept_until timestamptz             -- so lange liegt das ausgetauschte Volume noch im Cluster
+);
+CREATE INDEX IF NOT EXISTS project_volumes_project ON project_volumes (project_id);
+
+-- Backups dieser Volumes, abgeglichen mit Longhorn: Shipli selbst hat dort keine Rechte
+CREATE TABLE IF NOT EXISTS volume_backups (
+  name text PRIMARY KEY,
+  volume text NOT NULL REFERENCES project_volumes ON DELETE CASCADE,
+  at timestamptz NOT NULL,           -- Stand der Daten
+  size_mib int NOT NULL,             -- Grösse des Volumes, nicht des Backups
+  main boolean NOT NULL DEFAULT true -- false: Backup der zweiten Instanz einer Datenbank
+);
+
+CREATE TABLE IF NOT EXISTS restores (
+  id serial PRIMARY KEY,
+  project_id int NOT NULL REFERENCES projects ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('folder', 'database')),
+  source text NOT NULL,              -- Backup, oder das noch vorhandene Volume von vor dem letzten Zurückholen
+  at timestamptz NOT NULL,
+  status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'running', 'done', 'failed')),
+  step text NOT NULL DEFAULT 'pruefen',
+  progress int,                      -- Prozent, nur beim Laden
+  error text,
+  state jsonb NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  alive_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+-- höchstens eines pro Projekt: Ordner und Datenbank halten beide dieselbe App an
+CREATE UNIQUE INDEX IF NOT EXISTS one_restore_per_project ON restores (project_id) WHERE status IN ('waiting', 'running');
