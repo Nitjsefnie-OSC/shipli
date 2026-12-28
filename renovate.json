@@ -30,6 +30,14 @@
       "datasourceTemplate": "github-release-attachments"
     },
     {
+      "description": "k3d für den nächtlichen Deploy",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/deploy\\.yml$/"],
+      "matchStrings": ["K3D_VERSION: (?<currentValue>\\S+)\\s+K3D_SHA256: (?<currentDigest>[a-f0-9]{64})"],
+      "depNameTemplate": "k3d-io/k3d",
+      "datasourceTemplate": "github-release-attachments"
+    },
+    {
       "description": "HelmChart-Objekte von k3s",
       "customType": "regex",
       "managerFilePatterns": ["/^infra/manifests/.+\\.yaml$/"],
