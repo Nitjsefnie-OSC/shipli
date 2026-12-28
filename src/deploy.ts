@@ -621,19 +621,24 @@ async function build(kc: KubeConfig, input: DeployInput, sha: string, out: NodeJ
   const podName = await waitFor('Build-Pod', 60_000, async () =>
     (await core.listNamespacedPod({ namespace: ns, labelSelector: `job-name=${jobName}` })).items[0]?.metadata?.name);
 
+  const stateOf = async (container: string) => containerState(await core.readNamespacedPod({ name: podName, namespace: ns }), container);
   const steps: Record<string, string> = { clone: `${STEP}Code holen\n`, prepare: `${STEP}Build planen\n`, build: `\n${STEP}Image bauen\n` };
   for (const container of ['clone', ...(input.build?.type === 'dockerfile' ? [] : ['prepare']), 'build']) {
     out.write(steps[container]);
-    const state = await waitFor(`Container ${container}`, 300_000, async () => {
-      const s = containerState(await core.readNamespacedPod({ name: podName, namespace: ns }), container);
-      return s?.running || s?.terminated ? s : undefined;
+    await waitFor(`Container ${container}`, 300_000, async () => {
+      const s = await stateOf(container);
+      return s?.running || s?.terminated;
     });
     const stream = clipLog();
     stream.pipe(out, { end: false });
     const done = new Promise((r) => stream.on('end', r));
     await new Log(kc).log(ns, podName, container, stream, { follow: true });
     await done;
-    if (container !== 'build' && state.terminated && state.terminated.exitCode !== 0) break;
+    if (container === 'build') break;
+    // erst nach dem Log fragen, vorher lief der Schritt noch. Scheitert er, startet auch der Wächter nie: ohne dessen Log
+    // zählte unten der ganze freie Platz als hochgeladen
+    const { exitCode } = await waitFor(`Container ${container}`, 300_000, async () => (await stateOf(container))?.terminated);
+    if (exitCode !== 0) throw new Error('Build fehlgeschlagen, Details im Log oben');
   }
 
   const status = await waitFor('Build-Ende', 900_000, async () => {
@@ -649,7 +654,7 @@ async function build(kc: KubeConfig, input: DeployInput, sha: string, out: NodeJ
     if (gate.full) throw new Error(`Das Image braucht mehr Platz, als du noch frei hast (${((input.uploadLimit ?? 0) / 2 ** 30).toFixed(1)} GiB). Mach es kleiner, lösche ein Projekt oder frag den Admin nach mehr.`);
     throw new Error('Build fehlgeschlagen, Details im Log oben');
   }
-  const digest = digestOf(containerState(await core.readNamespacedPod({ name: podName, namespace: ns }), 'build')?.terminated?.message);
+  const digest = digestOf((await stateOf('build'))?.terminated?.message);
   if (!digest) throw new Error('Build ohne Digest');
   return digest;
 }
