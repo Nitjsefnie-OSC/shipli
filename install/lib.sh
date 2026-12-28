@@ -34,10 +34,15 @@ menu() {
 }
 
 # ask VAR "Frage" [Vorgabe] [optional] [Prüfung]: bleibt, wenn VAR schon gesetzt ist (Umgebung oder bestehende
-# Konfiguration). Nach „Werte ändern“ (forget) ist die letzte Antwort die Vorgabe
+# Konfiguration). Nach „Werte ändern“ (forget) ist die letzte Antwort die Vorgabe. Mit auto=1 gilt die Vorgabe ohne
+# Frage, solange es eine gibt und sie die Prüfung besteht
 ask() {
   local var=$1 q=$2 opt=${4:-} check=${5:-} old=old_$1 v=${!1:-} def why
   def=${!old:-${3:-}}
+  if [ -n "${auto:-}" ] && [ -z "$v" ]; then
+    if [ -z "$def" ] && [ "$opt" = optional ]; then return; fi
+    if [ -n "$def" ] && { [ -z "$check" ] || "$check" "$def" >/dev/null; }; then v=$def; fi
+  fi
   while :; do
     if [ -z "$v" ]; then
       if [ -n "${SHIPLI_YES:-}" ]; then v=$def
@@ -78,6 +83,19 @@ free_ip() { local n=1; while taken "$(next_ip "${nodes[0]}" $n)"; do n=$((n + 1)
 answers() {
   ip neigh flush to "$1" >/dev/null 2>&1 || true   # sonst zählte ein Gerät, das schon weg ist
   ping -c 1 -W 1 "$1" >/dev/null 2>&1 || ip neigh show to "$1" 2>/dev/null | grep -q lladdr
+}
+# free_run <gateway> <prefix> <anzahl>: erste von so vielen freien Adressen hintereinander, möglichst weit oben im Netz,
+# weil Router meist weiter unten verteilen (DHCP). Schaut höchstens 40 Adressen im /24 des Gateways an
+free_run() {
+  local p=$(($2 < 24 ? 24 : $2)) n=$3 size top low i run=0 free
+  size=$((1 << (32 - p)))
+  top=$((($(ip_int "$1") / size + 1) * size - 2)) low=$((size - 2 < 40 ? top - size + 3 : top - 39))
+  free=" $(for ((i = low; i <= top; i++)); do (ip=$(int_ip $i); taken "$ip" || [ "$ip" = "$1" ] || answers "$ip" || echo "$i") & done; wait) "
+  free=${free//$'\n'/ }
+  for ((i = top; i >= low; i--)); do
+    if [[ $free == *" $i "* ]]; then run=$((run + 1)); else run=0; fi
+    [ $run != "$n" ] || { int_ip $i; return; }
+  done
 }
 ip_ok() { is_ip "$1" || { echo "$1 is not an IPv4 address, e.g. 192.168.1.50"; return 1; }; }
 prefix_ok() { [[ $1 =~ ^[0-9]+$ ]] && (($1 >= 8 && $1 <= 29)) || { echo "$1 is not a prefix length between 8 and 29. 255.255.255.0 is 24"; return 1; }; }

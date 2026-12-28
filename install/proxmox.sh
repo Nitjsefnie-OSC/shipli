@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shipli auf Proxmox. In der Shell eines Proxmox-Hosts als root:
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/lueli11/shipli/main/install/proxmox.sh)"
-# Fragt ein paar Werte ab, legt 1 VM oder 3 VMs (HA, je eine pro Proxmox-Host) an und installiert k3s, Longhorn,
+# Findet das Netz, den Speicher und freie IPs selbst oder fragt Schritt für Schritt, legt 1 VM oder 3 VMs (HA, je eine pro Proxmox-Host) an und installiert k3s, Longhorn,
 # cert-manager, zot und Shipli. Der Rechner, auf dem das Skript läuft, muss die VMs per SSH erreichen. Geht das vom
 # Proxmox-Host nicht (getrennte Netze), läuft es auf einem anderen Linux-Rechner:
 # SHIPLI_PVE_HOSTS="<host1> <host2> <host3>" setzen. Einen Proxmox-Cluster braucht es nicht, das Skript fragt einmal nach
@@ -118,6 +118,22 @@ echo "${dev:--} $vlan ${gw:--} ${prefix:--} ${dns:--}"
 REMOTE
 }
 
+# Speicher für Disks, den es auf allen Hosts gibt: local-lvm oder local-zfs, wenn eine VM darin Platz hat, sonst der mit
+# dem meisten Platz
+common_storage() {
+  local h
+  for h in $(printf '%s\n' "${pve[@]}" | sort -u); do
+    on_host "$h" <<<'pvesm status --content images 2>/dev/null | awk '"'"'NR > 1 && $3 == "active" {print $1, $6}'"'" || true
+  done | awk -v hosts="$(printf '%s\n' "${pve[@]}" | sort -u | wc -l)" '
+    { n[$1]++; if (!($1 in free) || $2 < free[$1]) free[$1] = $2 }
+    END {
+      split("local-lvm local-zfs", first, " ")
+      for (i = 1; i <= 2; i++) if (n[first[i]] == hosts && free[first[i]] >= 60 * 1024 * 1024) { print first[i]; exit }
+      for (s in n) if (n[s] == hosts && free[s] > most) { best = s; most = free[s] }
+      print best
+    }'
+}
+
 # --- Fragen ----------------------------------------------------------------------------------------------------------
 
 # Proxmox-Hosts der VMs ab Nummer $1 bis $2, verbunden und geprüft, hängt sie an pve an
@@ -151,7 +167,7 @@ ask_ips() {
   for ((i = $1; i <= $2; i++)); do
     ip=""
     ask ip "IP of the VM $SHIPLI_NAME-$i: unused, and outside the range your router hands out by DHCP" \
-      "${old_nodes[i - 1]:-$([ "$i" = 1 ] || free_ip)}" "" new_address_ok
+      "${old_nodes[i - 1]:-$(if [ "$i" = 1 ]; then free_run "$SHIPLI_GATEWAY" "$SHIPLI_PREFIX" $(($2 + 2)); else free_ip; fi)}" "" new_address_ok
     nodes+=("$ip") vmids+=("$(free_vmid "${pve[i - 1]}" ${vmids[@]+"${vmids[@]}"})")
   done
 }
@@ -202,8 +218,15 @@ forget() {
 }
 
 questions() {
-  local mode=${SHIPLI_MODE:-} i bridge=- vlan=- gw=- prefix=- dns=- parent ips
+  local mode=${SHIPLI_MODE:-} i bridge=- vlan=- gw=- prefix=- dns=- parent ips storage auto=""
   nodes=() pve=() vmids=()
+  if [ -z "$how" ]; then
+    how=$(menu "This sets up Shipli on your Proxmox. Nothing is created before you confirm.
+
+You need the address for Shipli (e.g. shipli.example.com) and, for three VMs, the IPs and root passwords of the other two Proxmox hosts." \
+      auto "Automatic: finds network, storage and free IPs itself" guided "Step by step: asks for every value") || die "cancelled"
+  fi
+  [ "$how" != auto ] || auto=1
   if [ -n "${SHIPLI_NODES:-}" ]; then
     # ohne Fragen: SHIPLI_NODES, dazu optional SHIPLI_PVE_HOSTS (sonst alle hier) und SHIPLI_VMIDS (sonst frei)
     read -ra nodes <<<"$SHIPLI_NODES"; read -ra pve <<<"${SHIPLI_PVE_HOSTS:-}"; read -ra vmids <<<"${SHIPLI_VMIDS:-}"
@@ -238,7 +261,8 @@ questions() {
   [ ${#nodes[@]} -gt 0 ] || ask_ips 1 "$mode"
   ask SHIPLI_API_VIP "One more unused IP, for the Kubernetes API (stays reachable if a VM fails)" "$(free_ip)" "" new_address_ok
   ask SHIPLI_INGRESS_IP "One more unused IP, for ingress. Ports 80 and 443 of your router go here" "$(free_ip)" "" new_address_ok
-  ask SHIPLI_STORAGE "Proxmox storage for the disks (the same name on every chosen host)" local-lvm "" word_ok
+  storage=$(common_storage)
+  ask SHIPLI_STORAGE "Proxmox storage for the disks (the same name on every chosen host)" "${storage:-local-lvm}" "" word_ok
   ask SHIPLI_HOST "Address of the web interface, e.g. shipli.example.com" "" "" host_ok
   ask SHIPLI_ADMIN_EMAIL "Email of the admin (login)" "" "" email_ok
   ask SHIPLI_PUBLIC_IP "Public IPv4 (the DNS records point to it)" "$(curl -fsS -m 5 https://api.ipify.org || true)" "" ip_ok
@@ -246,7 +270,11 @@ questions() {
   parent=$SHIPLI_HOST; [ "$(tr -cd . <<<"$SHIPLI_HOST" | wc -c)" -ge 2 ] && parent=${SHIPLI_HOST#*.}
   ask SHIPLI_BLOCKED_DOMAINS "Your own domains that users must not claim (comma separated)" "$parent"
   if [ -z "${SHIPLI_TRUSTED_IPS:-}" ]; then
-    if yesno "Is there already a reverse proxy on port 80/443 in front of Shipli (SNI passthrough, see examples/)?" 1; then
+    # automatisch nur fragen, wenn auf der öffentlichen IP schon etwas antwortet; das kann auch der Router selbst sein
+    if { [ -z "$auto" ] || curl -sk -o /dev/null -m 5 "https://$SHIPLI_PUBLIC_IP/"; } \
+      && yesno "${auto:+Something already answers on port 443 of your public IP, maybe only your router.
+
+}Is there already a reverse proxy on port 80/443 in front of Shipli (SNI passthrough, see examples/)?" 1; then
       ips=""; ask ips "IPs of the proxy (space separated), Traefik trusts the client IP only from them" "" "" proxies_ok
       SHIPLI_TRUSTED_IPS="[$(for i in $ips; do printf '"%s", ' "$i"; done | sed 's/, $//')]"
     else SHIPLI_TRUSTED_IPS="[]"; fi
@@ -256,7 +284,9 @@ questions() {
 }
 
 configure() {
-  local choice i
+  # wer Werte mitgibt (Umgebung) oder ändert, bekommt die Fragen einzeln
+  local choice i how=${1:-}
+  [ -z "${SHIPLI_YES:-}${SHIPLI_NODES:-}" ] || how=guided
   while :; do
     questions
     SHIPLI_IMAGE=${SHIPLI_IMAGE:-ghcr.io/$REPO:$SHIPLI_VERSION}
@@ -269,10 +299,13 @@ VMs:        $(for i in "${!nodes[@]}"; do printf '%s-%s (%s) on %s, ' "$SHIPLI_N
 Per VM:     ${SHIPLI_VM_CORES:-4} cores, ${SHIPLI_VM_MEMORY:-8192} MB RAM, ${SHIPLI_VM_DISK:-60G} disk on $SHIPLI_STORAGE
 Network:    $SHIPLI_BRIDGE${SHIPLI_VLAN:+, VLAN $SHIPLI_VLAN}, gateway $SHIPLI_GATEWAY/$SHIPLI_PREFIX, DNS $SHIPLI_DNS
 API / ingress: $SHIPLI_API_VIP / $SHIPLI_INGRESS_IP
-Interface:  https://$SHIPLI_HOST (admin $SHIPLI_ADMIN_EMAIL)" go "Install" change "Change the values") || choice=quit
+Interface:  https://$SHIPLI_HOST (admin $SHIPLI_ADMIN_EMAIL)
+
+Nothing answers on these IPs right now. Make sure that your router does not hand them out by DHCP." go "Install" change "Change the values") || choice=quit
       case $choice in go) break ;; quit) die "cancelled, nothing was created" ;; esac
     fi
     unset SHIPLI_MODE
+    how=guided
     forget
   done
   save
@@ -525,7 +558,7 @@ case $cmd in
       fi
       case $choice in
         go) echo "Found configuration $SHIPLI_ENV, continuing the installation" ;;
-        change) version=$SHIPLI_VERSION; load; SHIPLI_VERSION=$version; remove_vms; forget; configure ;;
+        change) version=$SHIPLI_VERSION; load; SHIPLI_VERSION=$version; remove_vms; forget; configure guided ;;
         quit) die "cancelled" ;;
       esac
     else configure; fi
