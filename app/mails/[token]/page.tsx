@@ -22,7 +22,7 @@ export default async function Unsubscribe(props: { params: Promise<{ token: stri
       ) : (
         // erst der Klick bestellt ab: Mailprogramme und Virenscanner öffnen Links von selbst
         <form action={unsubscribeAction} className="space-y-4">
-          <p className="text-sm text-muted">{t('Shipli mailt dir dann nicht mehr, wenn ein Deploy scheitert oder eine App immer wieder abstürzt.')}</p>
+          <p className="text-sm text-muted">{t('Shipli mailt dir dann nicht mehr, wenn ein Deploy scheitert, eine App immer wieder abstürzt, ein Ordner oder eine Datenbank fast voll ist oder ein Zertifikat nicht erneuert wird.')}</p>
           <input type="hidden" name="token" value={token} />
           <ErrorBox error={error} />
           <Submit className="btn-primary w-full" busy={t('Speichert …')}>{t('Mails abbestellen')}</Submit>

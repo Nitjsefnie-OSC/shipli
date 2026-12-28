@@ -132,6 +132,33 @@ test('Stand nicht lesbar: kurz ist kein Alarm, länger als eine Stunde schon', d
   assert.match(w.mails[1], /working again/);
 });
 
+test('Zustand einer älteren Version gilt weiter: kein zweites Mal melden, Entwarnung kommt', db, async () => {
+  // so stand er vor src/watch.ts in settings
+  await sql`INSERT INTO settings (key, value) VALUES ('backup_alarm', ${sql.json({
+    ranAt: new Date(start - 10 * MIN).toISOString(), readAt: new Date(start - 10 * MIN).toISOString(), mailed: ['shipli-db-dump'], mailedAt: new Date(start - 2 * HOUR).toISOString(),
+    problems: [{ name: 'shipli-db-dump', text: 'Dump der Shipli-Datenbank: kein Erfolg seit 2026-12-20 05:00 UTC' }],
+  })})`;
+  const w = world();
+  w.jobs['shipli-db-dump'] = start - 7 * HOUR;
+  await w.run(21, ['stuendlich', 'taeglich']);
+  assert.equal(w.mails.length, 0);
+  await w.run(2, ['stuendlich', 'taeglich']);
+  assert.equal(w.mails.length, 1, 'Erinnerung einen Tag nach der alten Mail');
+  await w.run(1, ALL);
+  assert.match(w.mails[1], /working again/);
+});
+
+test('API weg, und der Alarm des Clusters sagt es schon: keine zweite Mail', db, async () => {
+  const mails: string[] = [];
+  const send: Send = async (message) => mails.push(message(translator('de'))[0]) > 0;
+  await checkBackups(async () => job(start), send, start);
+  const down = async () => { throw new Error('API weg'); };
+  await checkBackups(down, send, start + 2 * HOUR, true);
+  assert.deepEqual([mails, await backupProblems(start + 2 * HOUR)], [[], []]);
+  await checkBackups(down, send, start + 2 * HOUR, false);
+  assert.equal(mails.length, 1);
+});
+
 test('Hinweis, wenn die Prüfung selbst nie lief oder stillsteht; ohne Backup-Ziel nichts', db, async () => {
   assert.deepEqual(await backupProblems(start), ['Die Backups wurden noch nie geprüft']);
   const w = world();

@@ -41,7 +41,7 @@ test('Mengen aus Kubernetes', () => {
 
 test('Summary: nur Pods von Usern, Netz als Zuwachs pro Pod', () => {
   const summary = (rx: number) => ({
-    node: { nodeName: 'n1', cpu: { usageNanoCores: 1_500_000_000 }, memory: { workingSetBytes: 1000 }, fs: { usedBytes: 5, capacityBytes: 10 }, network: { rxBytes: rx, txBytes: 0 } },
+    node: { nodeName: 'n1', cpu: { usageNanoCores: 1_500_000_000 }, memory: { workingSetBytes: 1000 }, fs: { usedBytes: 5, availableBytes: 4, capacityBytes: 10 }, network: { rxBytes: rx, txBytes: 0 } },
     pods: [
       { podRef: { name: 'blog-abc12-xyz34', namespace: 'shipli-u-anna', uid: 'u1' }, cpu: { usageNanoCores: 20_000_000 }, memory: { workingSetBytes: 300 }, network: { rxBytes: rx, txBytes: 2 * rx }, 'ephemeral-storage': { usedBytes: 7 },
         volume: [{ usedBytes: 1 }, { usedBytes: 40, capacityBytes: 200, pvcRef: { name: 'blog-data' } }] },
@@ -54,17 +54,18 @@ test('Summary: nur Pods von Usern, Netz als Zuwachs pro Pod', () => {
   const users = new Map([['anna', 7]]);
   const cap = { cpu: 4000, memory: 8000 };
   const first = parseSummary(summary(100), cap, users, prev);
-  assert.deepEqual(first.node, { node: 'n1', cpu: 1500, cpu_total: 4000, memory: 1000, memory_total: 8000, disk: 5, disk_total: 10, rx: 0, tx: 0 });
-  assert.deepEqual(first.pods[0], { user_id: 7, project: 'blog', pod: 'blog-abc12-xyz34', cpu: 20, memory: 300, disk: 7, folder: 40, folder_total: 200, rx: 0, tx: 0 });
+  assert.deepEqual(first.node, { node: 'n1', cpu: 1500, cpu_total: 4000, memory: 1000, memory_total: 8000, disk: 5, disk_total: 10, disk_free: 4, rx: 0, tx: 0 });
+  assert.deepEqual(first.pods[0], { user_id: 7, project: 'blog', pod: 'blog-abc12-xyz34', cpu: 20, memory: 300, disk: 7, folder: 40, folder_total: 200, db: null, db_total: null, rx: 0, tx: 0 });
   // die Datenbank zählt zum Projekt, ist aber nicht der Ordner
   assert.deepEqual([first.pods.length, first.pods[1].project, first.pods[1].folder], [2, 'blog', null]);
+  assert.deepEqual([first.pods[1].db, first.pods[1].db_total], [9, 10]);
   const second = parseSummary(summary(250), cap, users, prev);
   assert.equal(second.node.rx, 150);
   assert.deepEqual([second.pods[0].rx, second.pods[0].tx], [150, 300]);
 });
 
 test('Verbrauch pro Tag: CPU-Sekunden und RAM aller Pods eines Users', () => {
-  const pod = { project: 'blog', pod: 'p', disk: 0, folder: null, folder_total: null };
+  const pod = { project: 'blog', pod: 'p', disk: 0, folder: null, folder_total: null, db: null, db_total: null };
   const day = dailyUsage([
     { ...pod, user_id: 1, cpu: 500, memory: 100, rx: 1, tx: 2 },
     { ...pod, user_id: 1, cpu: 1500, memory: 50, rx: 10, tx: 20 },

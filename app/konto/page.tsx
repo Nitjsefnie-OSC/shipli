@@ -78,7 +78,7 @@ export default async function Konto({ searchParams }: { searchParams: Promise<{ 
           <h2 className="label mb-1">{t('Mails')}</h2>
           <form action={setMailsAction} className="flex flex-wrap items-center gap-x-4 gap-y-3 text-sm">
             <p className="min-w-60 flex-1 text-muted">
-              {user.mails ? t('Shipli mailt dir, wenn ein Deploy scheitert oder eine App immer wieder abstürzt.') : t('Ausgeschaltet. Ob ein Deploy scheitert oder eine App abstürzt, siehst du nur noch hier.')}
+              {user.mails ? t('Shipli mailt dir, wenn ein Deploy scheitert, eine App immer wieder abstürzt, ein Ordner oder eine Datenbank fast voll ist oder ein Zertifikat nicht erneuert wird.') : t('Ausgeschaltet. Ob ein Deploy scheitert, eine App abstürzt oder ein Ordner voll wird, siehst du nur noch hier.')}
             </p>
             <input type="hidden" name="on" value={user.mails ? '' : '1'} />
             <Submit className="btn btn-sm" busy={t('Speichert …')}>{user.mails ? t('Ausschalten') : t('Einschalten')}</Submit>

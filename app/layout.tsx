@@ -10,6 +10,7 @@ import './globals.css';
 import { Submit } from './submit.tsx';
 import { getT } from './i18n.ts';
 import { BackupNotice } from './backup-notice.tsx';
+import { ClusterNotice } from './cluster-notice.tsx';
 import { LangProvider, LangSwitch } from './lang.tsx';
 
 // next/font lädt die Schriften beim Build, zur Laufzeit geht keine Anfrage an Google
@@ -51,6 +52,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               </div>
             </header>
             {user.is_admin && <BackupNotice />}
+            {user.is_admin && <ClusterNotice />}
             {children}
             <footer className="mt-10"><LangSwitch /></footer>
           </div>
