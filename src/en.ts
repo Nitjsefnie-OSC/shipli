@@ -68,8 +68,8 @@ export const EN: Record<string, string> = {
     'Everyone gets their own separate area with limits for CPU, RAM and storage.',
   'Einladen': 'Invite',
   'Backups einschalten': 'Turn on backups',
-  'Ohne Ziel gibt es keine. Du brauchst einen S3-Bucket und trägst ihn auf dem Server ein.':
-    'Without a target there are none. You need an S3 bucket and enter it on the server.',
+  'Shipli sichert stündlich auf dein NAS (NFS) oder in einen S3-Bucket. Das Ziel trägst du auf dem Server ein.':
+    'Shipli backs up every hour to your NAS (NFS) or an S3 bucket. You enter the target on the server.',
   'Anleitung': 'Guide',
 
   'Testen': 'Test',

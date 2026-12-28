@@ -2,6 +2,7 @@
 # Longhorn sichert alle Volumes ohne eigene Recurring-Jobs (Gruppe default): Ordner der Apps, zot, shipli-db und den
 # Dump unten. Die Volumes von shipli-db sind nur absturzsicher gesichert, darum zusätzlich ein pg_dump zehn Minuten
 # vor dem stündlichen Backup; zurückspielen geht damit in jeden neuen Postgres.
+# Schlüssel für S3; bei einem NAS (NFS) leer, und Longhorn fragt nicht danach (infra/env.sh)
 apiVersion: v1
 kind: Secret
 metadata:

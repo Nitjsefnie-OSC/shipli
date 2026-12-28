@@ -36,6 +36,28 @@ test('manifests-sync.sh zeigt die Schlüssel des Backups nicht im Vergleich', (t
   for (const secret of ['neue-kennung', 'neues-geheimnis', 'alte-kennung', 'altes-geheimnis']) assert.ok(!out.includes(secret), secret);
 });
 
+test('Backup auf ein NAS braucht keine Schlüssel, S3 schon, ein falsches Ziel fällt auf', (t) => {
+  const { SHIPLI_BACKUP_TARGET: _, ...clean } = process.env;
+  const sync = (target: string, keys = '') => {
+    const dir = mkdtempSync(join(tmpdir(), 'shipli-backup-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    writeFileSync(join(dir, 'shipli.env'), `${example}\nSHIPLI_BACKUP_TARGET=${target}\n`);
+    if (keys) writeFileSync(join(dir, 'backup-s3'), keys);
+    const r = spawnSync('bash', ['-c', '. infra/env.sh; render infra/manifests/longhorn.yaml; render infra/backup.yaml'], { env: { ...clean, SHIPLI_ENV: join(dir, 'shipli.env') }, encoding: 'utf8' });
+    return { ok: r.status === 0, out: r.stdout + r.stderr };
+  };
+  const nas = sync('nfs://10.0.5.10:/volume1/shipli');
+  assert.ok(nas.ok, nas.out);
+  assert.match(nas.out, /backupTarget: nfs:\/\/10\.0\.5\.10:\/volume1\/shipli\n\s+backupTargetCredentialSecret: *\n/);
+  assert.match(sync('s3://shipli@garage/').out, /backup-s3 is missing/);
+  assert.match(sync('s3://shipli@garage/', 'AWS_ACCESS_KEY_ID=a\nAWS_SECRET_ACCESS_KEY=b\n').out, /backupTargetCredentialSecret: shipli-backup\n/);
+  // ein Ordner ohne nfs:// oder der Doppelpunkt vergessen: gleich abbrechen, nicht erst beim ersten Backup merken
+  for (const wrong of ['/mnt/nas', 'nfs://10.0.5.10/volume1', 'smb://nas/shipli']) {
+    const r = sync(wrong);
+    assert.ok(!r.ok && /expected nfs:/.test(r.out), wrong);
+  }
+});
+
 test('release.sh: Passwort für zot nie in den Argumenten eines Programms', (t) => {
   const { calls } = run(t, 'deploy/release.sh', { 'shipli.env': example, 'zot-release': 'geheimes-passwort', kubeconfig: '' }, {
     kubectl: 'exit 1',

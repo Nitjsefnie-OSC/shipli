@@ -20,15 +20,19 @@ export SHIPLI_COPIES=$(( ${#nodes[@]} < 2 ? 1 : 2 ))
 SHIPLI_ZOT_INSTANCES="zot-0.zot.svc.cluster.local:5000"
 [ "$SHIPLI_COPIES" = 1 ] || SHIPLI_ZOT_INSTANCES+=" zot-1.zot.svc.cluster.local:5000"
 export SHIPLI_ZOT_INSTANCES
-# Backup (infra/backup.yaml): nur mit Ziel; die Schlüssel liegen in backup-s3 im Konfig-Ordner, nicht in der Konfiguration
+# Backup (infra/backup.yaml): nur mit Ziel. NFS (NAS) braucht keine Schlüssel; die für S3 liegen in backup-s3 im
+# Konfig-Ordner, nicht in der Konfiguration
 export SHIPLI_BACKUP_TARGET=${SHIPLI_BACKUP_TARGET:-} SHIPLI_BACKUP_ENDPOINT=${SHIPLI_BACKUP_ENDPOINT:-}
-export SHIPLI_BACKUP_SECRET=${SHIPLI_BACKUP_TARGET:+shipli-backup}
-if [ -n "$SHIPLI_BACKUP_TARGET" ]; then
-  [ -s "$state/backup-s3" ] || { echo "$state/backup-s3 is missing (lines AWS_ACCESS_KEY_ID=… and AWS_SECRET_ACCESS_KEY=…)" >&2; exit 1; }
-  SHIPLI_BACKUP_KEY_ID=$(sed -n 's/^AWS_ACCESS_KEY_ID=//p' "$state/backup-s3")
-  SHIPLI_BACKUP_KEY=$(sed -n 's/^AWS_SECRET_ACCESS_KEY=//p' "$state/backup-s3")
-  export SHIPLI_BACKUP_KEY_ID SHIPLI_BACKUP_KEY
-fi
+export SHIPLI_BACKUP_SECRET='' SHIPLI_BACKUP_KEY_ID='' SHIPLI_BACKUP_KEY=''
+case $SHIPLI_BACKUP_TARGET in
+  '' | nfs://?*:/?*) ;;
+  s3://?*)
+    [ -s "$state/backup-s3" ] || { echo "$state/backup-s3 is missing (lines AWS_ACCESS_KEY_ID=… and AWS_SECRET_ACCESS_KEY=…)" >&2; exit 1; }
+    SHIPLI_BACKUP_SECRET=shipli-backup
+    SHIPLI_BACKUP_KEY_ID=$(sed -n 's/^AWS_ACCESS_KEY_ID=//p' "$state/backup-s3")
+    SHIPLI_BACKUP_KEY=$(sed -n 's/^AWS_SECRET_ACCESS_KEY=//p' "$state/backup-s3") ;;
+  *) echo "SHIPLI_BACKUP_TARGET=$SHIPLI_BACKUP_TARGET is not valid, expected nfs://<NAS address>:/<folder> or s3://<bucket>@<region>/" >&2; exit 1 ;;
+esac
 render() { "$(dirname "${BASH_SOURCE[0]}")/render.sh" "$1"; }
 # Geheimnis aus dem Konfig-Ordner, beim ersten Mal zufällig erzeugt
 secret() { [ -s "$state/$1" ] || (umask 077; openssl rand -hex 24 > "$state/$1"); cat "$state/$1"; }
