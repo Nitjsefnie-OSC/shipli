@@ -132,10 +132,11 @@ move_single_databases() {
 }
 drain() { k drain "$name" --ignore-daemonsets --delete-emptydir-data --timeout=900s </dev/null; }
 # eine VM: Pods mit Volume vor dem Neustart sauber beenden, sonst zieht Longhorn ihnen die Platte unter den Füssen weg.
-# Wegen des cordon warten die neuen Pods, bis die Node zurück ist
+# Wegen des cordon warten die neuen Pods, bis die Node zurück ist. Dazu alle Apps und die Oberfläche: solange sie Verbindungen
+# offen halten, wartet Postgres drei Minuten, bevor es aufhört (VM-Test 28.12.2026), und weg sind sie ohnehin
 stop_storage_pods() {
   local pods p
-  pods=$(k get pod -A --field-selector status.phase=Running -o 'jsonpath={range .items[*]}{.metadata.namespace}|{.metadata.name}|{.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}{end}' </dev/null | awk -F'|' '$3!=""{print $1 "|" $2}')
+  pods=$(k get pod -A --field-selector status.phase=Running -o 'jsonpath={range .items[*]}{.metadata.namespace}|{.metadata.name}|{.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}{end}' </dev/null | awk -F'|' '$3!="" || $1=="shipli-system" || $1 ~ /^shipli-u-/{print $1 "|" $2}')
   for p in $pods; do k -n "${p%%|*}" delete pod "${p#*|}" --wait=false </dev/null >/dev/null; done
   for _ in $(seq 1 30); do
     p=$(k -n longhorn-system get volumes.longhorn.io -o 'jsonpath={range .items[*]}{.status.state}{"\n"}{end}' </dev/null) && ! grep -qE '^(attached|detaching)$' <<<"$p" && return 0
@@ -147,7 +148,12 @@ stop_storage_pods() {
 apt_upgrade() {
   vssh "$ip" bash -s <<'REMOTE'
 set -euo pipefail
-apt() { sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -y -qq -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" >/dev/null; }
+# Ausgabe nur bei einem Fehler: needrestart schreibt sonst seitenlang, was es alles neu startet
+apt() {
+  local out
+  out=$(sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -y -qq -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" 2>&1) \
+    || { tail -n 15 <<<"$out" >&2; return 1; }
+}
 # ein abgebrochener Lauf lässt Pakete halb eingerichtet zurück
 sudo DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a >/dev/null
 apt --with-new-pkgs upgrade
@@ -273,7 +279,7 @@ $(tail -n 15 <<<"$out")"
     if [ "$restart" = 1 ]; then
       if [ "$count" = 1 ]; then
         wait_node || die "k3s does not come up on $name (ssh ubuntu@$ip sudo journalctl -u k3s -n 50)"
-        echo "Stopping databases and apps with a folder"
+        echo "Stopping apps and databases"
         cordoned=1
         k cordon "$name" </dev/null >/dev/null
         stop_storage_pods
