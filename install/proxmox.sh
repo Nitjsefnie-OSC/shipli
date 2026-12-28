@@ -70,11 +70,11 @@ own_key() {
 # root-SSH zu einem Host, der es noch nicht zulässt (nicht im selben Proxmox-Cluster): einmal das Passwort eingeben,
 # danach gilt der Schlüssel dieses Rechners. 1: geht nicht, dann einen anderen Host nehmen
 connect_host() {
-  local h=$1 t err a
+  local h=$1 t err a line
   t=$(target "$h")
   if [ "$t" != local ] && ! on_host "$h" <<<true 2>/dev/null; then
     own_key
-    local line="echo '$(cat ~/.ssh/id_ed25519.pub)' >> /root/.ssh/authorized_keys"
+    line="echo '$(cat ~/.ssh/id_ed25519.pub)' >> /root/.ssh/authorized_keys"
     [ -z "${SHIPLI_YES:-}" ] || die "no SSH access to root@$t. Run this on $h: $line"
     cat <<TEXT
 
