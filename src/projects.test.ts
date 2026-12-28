@@ -34,6 +34,8 @@ let zotManifest: unknown = { layers: [{ size: 1000 }] };
 const pods = new Map<string, number>();
 const images = new Map<string, string>();
 let jobs = 0;
+// clone scheitert: bei der ersten Abfrage läuft er noch, danach ist er gescheitert und nichts nach ihm startet
+let cloneFails: 'running' | 'terminated' | undefined;
 // was der nächste Build liefert, und Tag → Digest, wie zot es kennt
 let builtDigest = `sha256:${'a'.repeat(64)}`;
 const tags = new Map<string, string>();
@@ -64,11 +66,18 @@ async function cluster(req: IncomingMessage, res: ServerResponse) {
   if (/^\/apis?\/([^/]+\/)?v1(alpha1)?$/.test(pathname)) {
     return json({ resources: Object.entries(kinds).map(([kind, name]) => ({ kind, name, namespaced: kind !== 'Namespace' })) });
   }
+  if (cloneFails && pathname.endsWith('/log') && !req.url!.includes('container=clone')) return json({ kind: 'Status', code: 400 }, 400);
   if (pathname.endsWith('/log') && req.url!.includes('container=push')) return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end(gateLog);
   if (pathname.endsWith('/log')) return req.url!.includes('container=build') ? buildLog(res) : void res.end('geholt\n');
   if (req.method === 'POST' && last === 'jobs') jobs++;
   if (req.method === 'POST') return json({ ...JSON.parse(body), metadata: { name: 'b1', uid: 'u1' } });
   if (last === 'pods') return json({ items: pathname.includes('shipli-builds') ? [{ metadata: { name: 'b1-pod' } }] : appPods });
+  if (last === 'b1-pod' && cloneFails) {
+    const state = cloneFails === 'running' ? { running: {} } : { terminated: { exitCode: 1 } };
+    cloneFails = 'terminated';
+    const waiting = { waiting: { reason: 'PodInitializing' } };
+    return json({ metadata: { name: last }, status: { initContainerStatuses: [{ name: 'clone', state }, { name: 'push', state: waiting }], containerStatuses: [{ name: 'build', state: waiting }] } });
+  }
   if (last === 'b1-pod') {
     const done = { terminated: { exitCode: 0, message: JSON.stringify({ 'containerimage.digest': builtDigest }) } };
     return json({ metadata: { name: last }, status: { initContainerStatuses: ['clone', 'prepare'].map((name) => ({ name, state: done })), containerStatuses: [{ name: 'build', state: done }] } });
@@ -153,6 +162,25 @@ test('Deploy läuft durch, das ganze Log bleibt', db, async () => {
   const done = (await getDeployment(u.id, d.id))!;
   assert.equal(done.status, 'done', done.log);
   assert.match(done.log, /geholt[\s\S]*gebaut[\s\S]*Läuft nach/);
+});
+
+test('Scheitert schon das Holen (z. B. Dockerfile fehlt), endet der Deploy sofort und belegt keinen Platz', { ...db, timeout: 20_000 }, async () => {
+  const u = await newUser('clone');
+  const id = await createProject(u, 'clone', 'https://github.com/lueli11/webseite');
+  const { left } = await registryRoom(u.id, u.name);
+  cloneFails = 'running';
+  buildStatus = { failed: 1 };
+  try {
+    const d = await startDeploy(u, id, sha);
+    await d.run();
+    const failed = (await getDeployment(u.id, d.id))!;
+    assert.equal(failed.status, 'failed');
+    assert.match(failed.log, /geholt[\s\S]*Build fehlgeschlagen, Details im Log oben/);
+    assert.doesNotMatch(failed.log, /Image bauen/);
+    assert.equal((await registryRoom(u.id, u.name)).left, left);
+  } finally {
+    [cloneFails, buildStatus] = [undefined, { succeeded: 1 }];
+  }
 });
 
 /** Baut einen Commit aus einem Zeichen, das Image bekommt dasselbe Zeichen als Digest. */
