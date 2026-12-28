@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import type { TransactionSql } from 'postgres';
 import { sql } from './db.ts';
-import { deploy, FAIL, STEP, imageBytes, removeApp, removeNamespace, scaleApp, hideAppUrl, toName, validate, validateBuild, validateEnvKey, validateVolumePath, type Build, type DeployInput } from './deploy.ts';
+import { deploy, FAIL, STEP, hasImage, imageBytes, removeApp, removeNamespace, scaleApp, hideAppUrl, toName, validate, validateBuild, validateEnvKey, validateVolumePath, type Build, type DeployInput } from './deploy.ts';
 import { githubApp, installationToken } from './github.ts';
 import { envAt, seal, unseal } from './crypt.ts';
 import { deleteDomainObjects, listDomains } from './domains.ts';
@@ -208,12 +208,12 @@ async function waitForTurn(id: number, out: Writable): Promise<void> {
   }
 }
 
-/** Legt den Deploy an und gibt eine Funktion zurück, die ihn ausführt (für after()). */
-export async function startDeploy(user: User, projectId: number, sha?: string): Promise<{ id: number; run: () => Promise<void> }> {
+/** Legt den Deploy an und gibt eine Funktion zurück, die ihn ausführt (für after()). digest: dieses Image statt eines neuen Builds. */
+export async function startDeploy(user: User, projectId: number, sha?: string, digest?: string): Promise<{ id: number; run: () => Promise<void> }> {
   const project = await getProject(user.id, projectId);
   if (!project) throw new Error('Projekt nicht gefunden');
   if (await isSuspended(user.id)) throw new Error('Das Konto ist gesperrt');
-  await checkStorage(user.id);
+  if (!digest) await checkStorage(user.id);
   await failStaleDeploys();
   let id: number;
   try {
@@ -222,8 +222,9 @@ export async function startDeploy(user: User, projectId: number, sha?: string): 
     if ((err as { code?: string }).code === '23505') throw Object.assign(new Error('Es läuft schon ein Build'), { building: true });
     throw err;
   }
-  // von Hand gestartet: nimmt den neuesten Commit, ein gemerkter Push ist darin schon enthalten
-  if (!sha) await sql`UPDATE projects SET pending_sha = NULL WHERE id = ${projectId}`;
+  // von Hand gestartet: nimmt den neuesten Commit, ein gemerkter Push ist darin schon enthalten. Zurückgerollt: der
+  // gemerkte Push höbe das gleich wieder auf
+  if (!sha || digest) await sql`UPDATE projects SET pending_sha = NULL WHERE id = ${projectId}`;
   const volume = project.volume_path && project.volume_mib ? { path: project.volume_path, mib: project.volume_mib } : undefined;
   const db = await getDatabase(user.id, projectId);
   const build: Build = project.dockerfile
@@ -235,11 +236,35 @@ export async function startDeploy(user: User, projectId: number, sha?: string): 
     run: async () => {
       // nur warnen: die bisherige Policy gilt weiter, daran soll kein Deploy scheitern
       if (db) await refreshDbPolicy(user.name, project.name, db, project.replicas).catch((err) => console.warn(`Policy der Datenbank ${user.name}/${project.name}: ${(err as Error).message}`));
-      const built = await runDeploy(id, user.id, { user: user.name, project: project.name, repo: project.repo, sha, volume, build, replicas: project.replicas, database });
+      const built = await runDeploy(id, user.id, { user: user.name, project: project.name, repo: project.repo, sha, digest, volume, build, replicas: project.replicas, database });
       const next = await startPending(projectId, built).catch((err) => console.warn(`Gemerkter Push für Projekt ${projectId}: ${(err as Error).message}`));
       if (next) await next.run();
     },
   };
+}
+
+/** Startet das Image eines früheren Deploys. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind. */
+export async function startRollback(user: User, projectId: number, deploymentId: number): Promise<Started> {
+  const [d] = isId(projectId) && isId(deploymentId) ? await sql<{ name: string; sha: string; digest: string | null }[]>`
+    SELECT p.name, d.sha, d.digest FROM deployments d JOIN projects p ON p.id = d.project_id
+    WHERE d.id = ${deploymentId} AND p.id = ${projectId} AND p.user_id = ${user.id} AND d.status = 'done'` : [];
+  if (!d) throw new Error('Deploy nicht gefunden');
+  if (!d.digest || !(await hasImage(user.name, d.name, d.sha, d.digest))) {
+    throw new Error(`Das Image von Deploy #${deploymentId} gibt es nicht mehr. Mach den Commit auf GitHub rückgängig, dann baut Shipli den alten Stand neu.`);
+  }
+  return startDeploy(user, projectId, d.sha, d.digest);
+}
+
+/** Deploys, auf die startRollback jetzt zurückkann; ohne den, der gerade läuft. */
+export async function rollbackTargets(user: User, projectId: number): Promise<number[]> {
+  const rows = await sql<{ id: number; name: string; sha: string; digest: string }[]>`
+    SELECT max(d.id) AS id, p.name, d.sha, d.digest FROM deployments d JOIN projects p ON p.id = d.project_id
+    WHERE p.id = ${projectId} AND p.user_id = ${user.id} AND d.status = 'done' AND d.digest IS NOT NULL
+    GROUP BY p.name, d.sha, d.digest HAVING max(d.id) < (SELECT max(id) FROM deployments WHERE project_id = ${projectId})
+    ORDER BY 1 DESC LIMIT 10`;
+  const there = await Promise.all(rows.map((r) => hasImage(user.name, r.name, r.sha, r.digest)
+    .catch((err) => (console.warn(`Zurückrollen, Projekt ${projectId}: ${(err as Error).message}`), false))));
+  return rows.filter((_, i) => there[i]).map((r) => r.id);
 }
 
 /** Stoppen: Deployment auf 0 Pods, ein Push startet es nicht wieder. Starten: so viele Pods wie die Betriebsart, ein
@@ -393,17 +418,18 @@ async function runDeploy(id: number, userId: number, input: Omit<DeployInput, 'l
   const out = new Writable({ write(chunk, _enc, cb) { pending += chunk.toString(); cb(); } });
   const timer = setInterval(flush, 1000);
   const beat = setInterval(() => void sql`UPDATE deployments SET alive_at = now() WHERE id = ${id}`.catch(() => {}), 20_000);
-  let result: { status: 'done' | 'failed'; sha?: string; url?: string };
+  let result: { status: 'done' | 'failed'; sha?: string; url?: string; digest?: string };
   let room: Awaited<ReturnType<typeof registryRoom>> | undefined;
   let uploaded = 0;
   try {
     // vor den Variablen und dem Git-Token (1 h gültig), damit beide beim Start aktuell sind
-    await waitForTurn(id, out);
+    if (!input.digest) await waitForTurn(id, out);
     if (await isSuspended(userId)) throw new Error('Das Konto ist gesperrt');
     const env = await sql<{ project_id: number; key: string; value: string }[]>`SELECT e.project_id, e.key, e.value FROM project_env e JOIN projects p ON p.id = e.project_id
       WHERE p.user_id = ${userId} AND p.name = ${input.project}`;
-    const app = await githubApp(userId);
-    room = await registryRoom(userId, input.user);
+    // Zurückrollen baut nichts: es braucht weder GitHub noch Platz in zot
+    const app = input.digest ? undefined : await githubApp(userId);
+    if (!input.digest) room = await registryRoom(userId, input.user);
     result = {
       status: 'done',
       ...(await deploy({
@@ -411,7 +437,7 @@ async function runDeploy(id: number, userId: number, input: Omit<DeployInput, 'l
         env: Object.fromEntries(env.map((e) => [e.key, unseal(e.value, envAt(e.project_id, e.key))])),
         gitToken: app?.installation_id ? await installationToken(app) : undefined,
         limits: await getLimits(userId),
-        uploadLimit: room.left,
+        uploadLimit: room?.left,
         onUpload: (bytes) => { uploaded = bytes; },
         // war die Datenbank länger weg, gilt der Deploy als abgebrochen, und das Projekt kann schon gelöscht sein
         beforeRollout: async () => {
@@ -429,7 +455,7 @@ async function runDeploy(id: number, userId: number, input: Omit<DeployInput, 'l
   clearInterval(beat);
   flush();
   await chain;
-  await sql`UPDATE deployments SET status = ${result.status}, sha = ${result.sha ?? null}, url = ${result.url ?? null}, finished_at = now() WHERE id = ${id}`;
+  await sql`UPDATE deployments SET status = ${result.status}, sha = ${result.sha ?? null}, digest = ${result.digest ?? null}, url = ${result.url ?? null}, finished_at = now() WHERE id = ${id}`;
   // ältere als die Liste zeigt (listDeployments): sonst wächst die Datenbank mit jedem Deploy weiter
   await sql`UPDATE deployments SET log = '' WHERE log <> '' AND project_id = (SELECT project_id FROM deployments WHERE id = ${id})
     AND id < (SELECT min(id) FROM (SELECT id FROM deployments WHERE project_id = (SELECT project_id FROM deployments WHERE id = ${id}) ORDER BY id DESC LIMIT 20) neu)`;

@@ -273,6 +273,10 @@ export const EN: Record<string, string> = {
   'Noch nie deployt. „Jetzt deployen“ baut die App aus dem Repo.': 'Never deployed. “Deploy now” builds the app from the repo.',
   'Verlauf': 'History',
   'Noch keine Deployments.': 'No deployments yet.',
+  'Zurückrollen': 'Roll back',
+  'Auf Deploy #{0} zurückrollen': 'Roll back to deployment #{0}',
+  'Zurückrollen startet das Image von damals in Sekunden, ohne neuen Build. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind; was eine Migration an der Datenbank geändert hat, macht es nicht rückgängig. Der nächste Push deployt wieder normal.':
+    'Rolling back starts the image from back then within seconds, without a new build. Variables, folder and database stay as they are now; it does not undo what a migration changed in the database. The next push deploys normally again.',
   'Laufzeit-Log': 'Runtime log',
   'Letzte 200 Zeilen des laufenden Containers.': 'Last 200 lines of the running container.',
   'Noch keine Ausgabe.': 'No output yet.',
@@ -501,6 +505,9 @@ export const EN: Record<string, string> = {
   'Ungültiger Digest im Index von {0}/{1}:{2}': 'Invalid digest in the index of {0}/{1}:{2}',
   'Ungültige Grösse im Manifest von {0}/{1}:{2}': 'Invalid size in the manifest of {0}/{1}:{2}',
   'Zu viele Einträge im Index von {0}/{1}:{2}': 'Too many entries in the index of {0}/{1}:{2}',
+  'Deploy nicht gefunden': 'Deployment not found',
+  'Das Image von Deploy #{0} gibt es nicht mehr. Mach den Commit auf GitHub rückgängig, dann baut Shipli den alten Stand neu.':
+    'The image of deployment #{0} no longer exists. Revert the commit on GitHub, then Shipli builds the old version again.',
   'Der Deploy wurde inzwischen abgebrochen': 'The deployment has been cancelled in the meantime',
   'Zeitüberschreitung: {0}': 'Timeout: {0}',
   'Build fehlgeschlagen, Details im Log oben': 'Build failed, see the log above',
@@ -538,6 +545,7 @@ export const EN: Record<string, string> = {
   'Image bauen': 'Building the image',
   'Log gekürzt, {0} MB ausgelassen': 'Log shortened, {0} MB left out',
   'Image gebaut, App starten': 'Image built, starting the app',
+  'Zurück auf das frühere Image, App starten': 'Back to the earlier image, starting the app',
   'Mit dauerhaftem Ordner {0}: die alte Version stoppt zuerst': 'With persistent folder {0}: the old version stops first',
   'Kein Platz für einen zweiten Pod, die alte Version stoppt zuerst': 'No room for a second pod, the old version stops first',
   'Warten, bis ein Build fertig ist (höchstens {0} gleichzeitig)': 'Waiting for a build to finish (at most {0} at a time)',

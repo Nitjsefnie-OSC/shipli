@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, userByApiToken, userBySession, type User } from './auth.ts';
-import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, startDeploy, startDeploysForPush } from './projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
-import { imageBytes } from './deploy.ts';
+import { envHash, imageBytes } from './deploy.ts';
 import { sql } from './db.ts';
 
 // Deploy von Anfang bis Ende gegen eine nachgebaute Kubernetes-API auf localhost, ohne Cluster und ohne GitHub
@@ -28,8 +28,16 @@ let gateLog = '';
 let buildStatus: { succeeded?: number; failed?: number } = { succeeded: 1 };
 let zotMetrics = '';
 let zotManifest: unknown = { layers: [{ size: 1000 }] };
-// Projekt → Pods, wie es Shipli zuletzt verlangt hat
+// Projekt → Pods und Image, wie es Shipli zuletzt verlangt hat
 const pods = new Map<string, number>();
+const images = new Map<string, string>();
+let jobs = 0;
+// was der nächste Build liefert, und Tag → Digest, wie zot es kennt
+let builtDigest = `sha256:${'a'.repeat(64)}`;
+const tags = new Map<string, string>();
+// Pods der App, und wie viele Abfragen lang der Controller die neue Vorlage noch nicht gesehen hat
+let appPods: unknown[] = [];
+let unobserved = 0;
 
 async function cluster(req: IncomingMessage, res: ServerResponse) {
   const { pathname } = new URL(req.url!, 'http://x');
@@ -40,26 +48,32 @@ async function cluster(req: IncomingMessage, res: ServerResponse) {
     const patch = JSON.parse(body);
     const replicas = Array.isArray(patch) ? patch.find((p) => p.path === '/spec/replicas')?.value : patch.spec.replicas;
     if (replicas !== undefined) pods.set(pathname.split('/').at(-1)!, replicas);
+    if (!Array.isArray(patch)) images.set(pathname.split('/').at(-1)!, patch.spec.template.spec.containers[0].image);
   }
   const json = (value: unknown, status = 200) => void res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
   const last = pathname.split('/').at(-1)!;
   if (pathname === '/metrics') return void res.end(zotMetrics);
   if (pathname === '/v2/') return json({}, 401); // zot ohne Anmeldung: lebt
+  if (pathname.startsWith('/v2/') && req.method === 'HEAD') {
+    const digest = tags.get(last);
+    return void res.writeHead(digest ? 200 : 404, digest ? { 'Docker-Content-Digest': digest } : {}).end();
+  }
   if (pathname.startsWith('/v2/')) return json(zotManifest); // zot
   if (/^\/apis?\/([^/]+\/)?v1(alpha1)?$/.test(pathname)) {
     return json({ resources: Object.entries(kinds).map(([kind, name]) => ({ kind, name, namespaced: kind !== 'Namespace' })) });
   }
   if (pathname.endsWith('/log') && req.url!.includes('container=push')) return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end(gateLog);
   if (pathname.endsWith('/log')) return req.url!.includes('container=build') ? buildLog(res) : void res.end('geholt\n');
+  if (req.method === 'POST' && last === 'jobs') jobs++;
   if (req.method === 'POST') return json({ ...JSON.parse(body), metadata: { name: 'b1', uid: 'u1' } });
-  if (last === 'pods') return json({ items: pathname.includes('shipli-builds') ? [{ metadata: { name: 'b1-pod' } }] : [] });
+  if (last === 'pods') return json({ items: pathname.includes('shipli-builds') ? [{ metadata: { name: 'b1-pod' } }] : appPods });
   if (last === 'b1-pod') {
-    const done = { terminated: { exitCode: 0, message: JSON.stringify({ 'containerimage.digest': `sha256:${'a'.repeat(64)}` }) } };
+    const done = { terminated: { exitCode: 0, message: JSON.stringify({ 'containerimage.digest': builtDigest }) } };
     return json({ metadata: { name: last }, status: { initContainerStatuses: ['clone', 'prepare'].map((name) => ({ name, state: done })), containerStatuses: [{ name: 'build', state: done }] } });
   }
   if (pathname.endsWith('/jobs/b1')) return json({ status: buildStatus });
   if (req.method === 'GET' && pathname.includes('/deployments/')) {
-    return json({ metadata: { generation: 1 }, status: { observedGeneration: 1, updatedReplicas: 1, availableReplicas: 1 } });
+    return json({ metadata: { generation: 1 }, status: { observedGeneration: unobserved-- > 0 ? 0 : 1, updatedReplicas: 1, availableReplicas: 1 } });
   }
   if (req.method === 'GET' || req.method === 'DELETE') return json({ kind: 'Status', code: 404 }, 404);
   return json(JSON.parse(body));
@@ -100,6 +114,94 @@ test('Deploy läuft durch, das ganze Log bleibt', db, async () => {
   const done = (await getDeployment(u.id, d.id))!;
   assert.equal(done.status, 'done', done.log);
   assert.match(done.log, /geholt[\s\S]*gebaut[\s\S]*Läuft nach/);
+});
+
+/** Baut einen Commit aus einem Zeichen, das Image bekommt dasselbe Zeichen als Digest. */
+async function deployed(u: User, id: number, c: string, digest = c) {
+  builtDigest = `sha256:${digest.repeat(64)}`;
+  const d = await startDeploy(u, id, c.repeat(40));
+  await d.run();
+  tags.set(c.repeat(40), builtDigest);
+  const done = (await getDeployment(u.id, d.id))!;
+  assert.equal(done.status, 'done', done.log);
+  return d.id;
+}
+
+test('Zurückrollen startet das Image von damals ohne Build, als eigener Eintrag', db, async () => {
+  const u = await newUser('zurueck');
+  const id = await createProject(u, 'zurueck', `https://github.com/lueli11/${u.name}`);
+  const [one, two] = [await deployed(u, id, '1'), await deployed(u, id, '2')];
+  assert.deepEqual(await rollbackTargets(u, id), [one], 'nicht der, der gerade läuft');
+
+  // ein gemerkter Push von vorher höbe das Zurückrollen gleich wieder auf; voller Speicher hält es nicht auf
+  await sql`UPDATE projects SET pending_sha = ${'9'.repeat(40)} WHERE id = ${id}`;
+  await sql`UPDATE deployments SET image_bytes = ${2 ** 50} WHERE id = ${two}`;
+  const before = jobs;
+  const back = await startRollback(u, id, one);
+  await assert.rejects(startRollback(u, id, one), /läuft schon ein Build/);
+  await back.run();
+  const d = (await getDeployment(u.id, back.id))!;
+  assert.equal(d.status, 'done', d.log);
+  assert.equal(d.sha, '1'.repeat(40));
+  assert.match(d.log, /Zurück auf das frühere Image[\s\S]*Läuft nach/);
+  assert.equal(jobs, before, 'kein Build');
+  assert.match(images.get('zurueck')!, new RegExp(`:${'1'.repeat(40)}@sha256:${'1'.repeat(64)}$`));
+  assert.deepEqual(await rollbackTargets(u, id), [two], 'jetzt geht es wieder vor, nicht auf dasselbe');
+
+  // der nächste Push deployt normal, auch einer während des Zurückrollens
+  const again = await startRollback(u, id, two);
+  assert.deepEqual(await startDeploysForPush(u.id, `lueli11/${u.name}`, '3'.repeat(40)), []);
+  await sql`UPDATE deployments SET image_bytes = 0 WHERE project_id = ${id}`;
+  await again.run();
+  assert.equal(jobs, before + 1);
+  assert.match(images.get('zurueck')!, new RegExp(`:${'3'.repeat(40)}@`));
+});
+
+test('Zurückrollen nur auf eigene, geglückte Deploys, deren Image es noch gibt', db, async () => {
+  const [u, other] = [await newUser('ziel'), await newUser('fremd')];
+  const id = await createProject(u, 'ziel', 'https://github.com/lueli11/webseite');
+  const foreign = await createProject(other, 'ziel', 'https://github.com/lueli11/webseite');
+  const [weg, neu, da] = [await deployed(u, id, '4'), await deployed(u, id, '5'), await deployed(u, id, '6')];
+  await deployed(u, id, '7');
+  tags.delete('4'.repeat(40)); // aufgeräumt
+  tags.set('5'.repeat(40), `sha256:${'e'.repeat(64)}`); // derselbe Commit nochmals gebaut, das alte Image hängt an keinem Tag mehr
+  assert.deepEqual(await rollbackTargets(u, id), [da]);
+  for (const gone of [weg, neu]) await assert.rejects(startRollback(u, id, gone), /gibt es nicht mehr/);
+
+  assert.deepEqual(await rollbackTargets(other, id), []);
+  await assert.rejects(startRollback(other, id, da), /nicht gefunden/);
+  await assert.rejects(startRollback(other, foreign, da), /nicht gefunden/);
+  await assert.rejects(startRollback(u, id, NaN), /nicht gefunden/);
+  const [{ id: failed }] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id, status, sha, digest) VALUES (${id}, 'failed', ${'6'.repeat(40)}, ${`sha256:${'6'.repeat(64)}`}) RETURNING id`;
+  await assert.rejects(startRollback(u, id, failed), /nicht gefunden/);
+  // der letzte Deploy ist gescheitert: dann geht es auch auf den davor zurück, der vielleicht noch läuft
+  assert.equal((await rollbackTargets(u, id)).length, 2);
+
+  await sql`UPDATE users SET suspended_at = now() WHERE id = ${u.id}`;
+  await assert.rejects(startRollback(u, id, da), /gesperrt/);
+});
+
+// nach einem gescheiterten Deploy läuft der Pod der alten Version oft noch, und Zurückrollen trifft genau auf ihn
+test('Zurückrollen: ein früherer Neustart des laufenden Pods gilt nicht als Absturz', db, async () => {
+  const u = await newUser('neustart');
+  const id = await createProject(u, 'neustart', 'https://github.com/lueli11/webseite');
+  const old = await deployed(u, id, '8');
+  await deployed(u, id, '9');
+  const pod = (ready: boolean) => ({
+    metadata: { name: 'alt', annotations: { 'shipli/env-hash': envHash({}) } },
+    spec: { containers: [{ name: 'app', image: images.get('neustart')!.replace(/:9+@.*/, `:${'8'.repeat(40)}@sha256:${'8'.repeat(64)}`) }] },
+    status: { containerStatuses: [{ name: 'app', ready, state: { running: {} }, lastState: { terminated: { exitCode: 137, reason: 'OOMKilled' } } }] },
+  });
+  try {
+    for (const [ready, status] of [[false, 'failed'], [true, 'done']] as const) {
+      [appPods, unobserved] = [[pod(ready)], 1];
+      const d = await startRollback(u, id, old);
+      await d.run();
+      assert.equal((await getDeployment(u.id, d.id))!.status, status);
+    }
+  } finally {
+    [appPods, unobserved] = [[], 0];
+  }
 });
 
 // das Log schreibt der Code im Repo: ohne Grenze füllte ein Build den Speicher und die Datenbank von Shipli

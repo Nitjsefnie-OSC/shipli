@@ -51,6 +51,7 @@ export type DeployInput = {
   project: string;
   repo: string;
   sha?: string; // vom Webhook; sonst der aktuelle Stand des Standard-Branch
+  digest?: string; // fertiges Image dieses Commits starten statt neu bauen (Zurückrollen)
   gitToken?: string; // Installation-Token der GitHub App, für private Repos
   env?: Record<string, string>;
   limits: Limits; // ResourceQuota und LimitRange des Namespace
@@ -483,18 +484,33 @@ export async function registryBytes(user: string): Promise<number | undefined> {
   return known.length ? Math.max(...known) : undefined;
 }
 
-/** Grösse eines Images in zot (komprimiert): Layer plus Config, bei einem Index die Summe aller Manifeste. Gemeinsame Basis-Layer zählen pro Projekt. */
-export async function imageBytes(user: string, project: string, sha: string): Promise<number> {
+function fetchManifest(user: string, project: string, ref: string, method = 'GET'): Promise<Response> {
   const base = process.env.SHIPLI_REGISTRY_API ?? `http://${config.registryPush}`;
   const auth = process.env.SHIPLI_REGISTRY_READ_AUTH; // "user:passwort", nur Leserecht
+  return fetch(`${base}/v2/${user}/${project}/manifests/${ref}`, {
+    method,
+    headers: {
+      Accept: 'application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json',
+      ...(auth && { Authorization: `Basic ${Buffer.from(auth).toString('base64')}` }),
+    },
+    signal: AbortSignal.timeout(10_000),
+  });
+}
+
+/**
+ * Liegt dieses Image noch in zot, und zwar unter dem Tag seines Commits? Wurde derselbe Commit später neu gebaut, zeigt
+ * der Tag auf das neue Image, und das alte räumt zot irgendwann weg, auch unter einer laufenden App.
+ */
+export async function hasImage(user: string, project: string, sha: string, digest: string): Promise<boolean> {
+  const res = await fetchManifest(user, project, sha, 'HEAD');
+  if (!res.ok && res.status !== 404) throw new Error(`zot antwortet ${res.status} für ${user}/${project}:${sha}`);
+  return res.ok && res.headers.get('docker-content-digest') === digest;
+}
+
+/** Grösse eines Images in zot (komprimiert): Layer plus Config, bei einem Index die Summe aller Manifeste. Gemeinsame Basis-Layer zählen pro Projekt. */
+export async function imageBytes(user: string, project: string, sha: string): Promise<number> {
   const get = async (ref: string) => {
-    const res = await fetch(`${base}/v2/${user}/${project}/manifests/${ref}`, {
-      headers: {
-        Accept: 'application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json',
-        ...(auth && { Authorization: `Basic ${Buffer.from(auth).toString('base64')}` }),
-      },
-      signal: AbortSignal.timeout(10_000),
-    });
+    const res = await fetchManifest(user, project, ref);
     if (!res.ok) throw new Error(`zot antwortet ${res.status} für ${user}/${project}:${ref}`);
     return res.json() as Promise<{ manifests?: { digest: string }[]; layers?: { size: number }[]; config?: { size: number } }>;
   };
@@ -664,7 +680,7 @@ export function digestOf(metadata: string | undefined): string | undefined {
   }
 }
 
-export async function deploy(input: DeployInput, out: NodeJS.WritableStream = process.stdout): Promise<{ url: string; sha: string }> {
+export async function deploy(input: DeployInput, out: NodeJS.WritableStream = process.stdout): Promise<{ url: string; sha: string; digest: string }> {
   validate(input);
   const kc = new KubeConfig();
   kc.loadFromDefault();
@@ -673,8 +689,8 @@ export async function deploy(input: DeployInput, out: NodeJS.WritableStream = pr
   const started = Date.now();
   out.write(`${STEP}Commit ${sha.slice(0, 7)} von ${input.repo.replace('https://github.com/', '')}\n`);
 
-  const digest = await build(kc, input, sha, out);
-  out.write(`\n${STEP}Image gebaut, App starten\n`);
+  const digest = input.digest ?? (await build(kc, input, sha, out));
+  out.write(input.digest ? `${STEP}Zurück auf das frühere Image, App starten\n` : `\n${STEP}Image gebaut, App starten\n`);
 
   const objects = KubernetesObjectApi.makeApiClient(kc);
   const core = kc.makeApiClient(CoreV1Api);
@@ -705,7 +721,8 @@ export async function deploy(input: DeployInput, out: NodeJS.WritableStream = pr
     const pods = (await core.listNamespacedPod({ namespace, labelSelector: `shipli/project=${input.project}` })).items;
     // ein Pod, der gerade gestoppt wird (gleicher Commit nochmals deployt), ist nicht neu
     const isNew = (p: V1Pod) => !p.metadata?.deletionTimestamp && p.spec?.containers[0]?.image === image && p.metadata?.annotations?.['shipli/env-hash'] === hash;
-    const crash = pods.filter(isNew).flatMap((p) => p.status?.containerStatuses ?? []).find((c) => c.state?.terminated || c.lastState?.terminated);
+    // bereit heisst: der Absturz ist vorbei. Beim Zurückrollen kann der Pod der alten Version noch laufen, und der darf früher einmal neu gestartet sein
+    const crash = pods.filter(isNew).flatMap((p) => p.status?.containerStatuses ?? []).find((c) => !c.ready && (c.state?.terminated || c.lastState?.terminated));
     if (crash) throw new Error(crashMessage(crash.state?.terminated ?? crash.lastState?.terminated, input.limits));
     if (input.volume && Date.now() - applied > 60_000) {
       const pvc = await core.readNamespacedPersistentVolumeClaim({ name: volumeOf(input.project), namespace });
@@ -725,7 +742,7 @@ export async function deploy(input: DeployInput, out: NodeJS.WritableStream = pr
   const url = `${process.env.SHIPLI_DOMAIN_SCHEME ?? 'http'}://${hostOf(input.user, input.project)}${port}`;
   const secs = Math.round((Date.now() - started) / 1000);
   out.write(`${STEP}Läuft nach ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} min${hideAppUrl() ? '' : `: ${url}`}\n`);
-  return { url, sha };
+  return { url, sha, digest };
 }
 
 /** Stoppen (0) oder wieder starten (1 oder 2 Pods); Service, Route, Ordner und Image bleiben. false: noch nie deployt. */
