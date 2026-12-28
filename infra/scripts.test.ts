@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,6 +22,28 @@ function run(t: { after(fn: () => void): void }, script: string, config: Record<
   const r = spawnSync('bash', [script, ...args], { env, encoding: 'utf8' });
   return { out: r.stdout + r.stderr, calls: readFileSync(calls, 'utf8') };
 }
+// das Bash von macOS (3.2) kennt zu wenig für den ganzen Installer, auf Proxmox ist es 5
+const bash5 = Number(spawnSync('bash', ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout) >= 5;
+
+/** Der Installer mit Attrappen bis zu den Fragen und Prüfungen; answers sind die Eingaben. Beim Anlegen der VMs bricht er ab. */
+function install(t: { after(fn: () => void): void }, stubs: Record<string, string>, answers: string[], env: Record<string, string> = {}, config = '') {
+  const home = mkdtempSync(join(tmpdir(), 'shipli-install-'));
+  t.after(() => rmSync(home, { recursive: true }));
+  for (const d of ['bin', '.ssh']) mkdirSync(join(home, d));
+  for (const f of ['id_ed25519', 'id_ed25519.pub']) writeFileSync(join(home, '.ssh', f), 'ssh-ed25519 AAAA test');
+  const file = join(home, 'shipli.env');
+  if (config) writeFileSync(file, config);
+  writeFileSync(join(home, 'calls'), '');
+  for (const [name, body] of Object.entries(stubs)) {
+    writeFileSync(join(home, 'bin', name), `#!${realBash}\necho "${name} $*" >> "${home}/calls"\n${body.replaceAll('/bin/bash', realBash)}\n`);
+    chmodSync(join(home, 'bin', name), 0o755);
+  }
+  const r = spawnSync(realBash, ['install/proxmox.sh'], {
+    env: { PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, SHIPLI_ENV: file, ...env }, encoding: 'utf8', input: answers.join('\n') + '\n', timeout: 60_000,
+  });
+  return { out: r.stdout + r.stderr, status: r.status, calls: readFileSync(join(home, 'calls'), 'utf8'), config: existsSync(file) ? readFileSync(file, 'utf8') : '' };
+}
+const realBash = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim();
 const example = readFileSync('install/shipli.env.example', 'utf8');
 
 test('manifests-sync.sh zeigt die Schlüssel des Backups nicht im Vergleich', (t) => {
@@ -75,20 +97,133 @@ test('secrets.sh: antwortet die API nicht, entsteht kein neues Datenbank-Passwor
   assert.match(down.out, /cannot be read/);
 });
 
-test('Installer: Adressen müssen privat, frei und verschieden sein', (t) => {
-  const fns = readFileSync('install/proxmox.sh', 'utf8').match(/^next_ip\(\)[\s\S]*?^check_ips\(\)[\s\S]*?^}$/m)![0];
-  const bash = (code: string) => spawnSync('bash', ['-c', `set -euo pipefail
-die() { echo "$*"; exit 1; }
+// Funktionen aus install/lib.sh; ping antwortet nur unter 10.0.80.13
+const lib = (code: string) => {
+  const r = spawnSync('bash', ['-c', `set -euo pipefail
+. install/lib.sh
 ping() { [ "\${!#}" = 10.0.80.13 ]; }
+ip() { :; }
 nodes=(10.0.80.11 10.0.80.12); SHIPLI_API_VIP=10.0.80.13 SHIPLI_INGRESS_IP=10.0.80.20
-${fns}
-${code}`], { encoding: 'utf8' }).stdout.trim();
-  assert.equal(bash('free_ip'), '10.0.80.14');
-  assert.equal(bash('check_ips "${nodes[@]}" "$SHIPLI_INGRESS_IP"; echo gut'), 'gut');
-  assert.match(bash('check_ips "$SHIPLI_API_VIP"'), /already answers/);
-  assert.match(bash('nodes=(203.0.113.5); check_ips 203.0.113.5'), /not a private address/);
-  assert.match(bash('nodes=(10.0.80.300); check_ips 10.0.80.300'), /not an IPv4/);
-  assert.match(bash('nodes=(10.0.80.20); check_ips 10.0.80.20'), /used twice/);
+${code}`], { encoding: 'utf8', input: '' });
+  return (r.stdout + r.stderr).trim();
+};
+
+test('Installer: Adressen müssen privat, frei, verschieden und im Netz des Gateways sein', () => {
+  assert.equal(lib('free_ip'), '10.0.80.14');
+  assert.equal(lib('check_ips "${nodes[@]}" "$SHIPLI_INGRESS_IP"; echo gut'), 'gut');
+  assert.match(lib('check_ips "$SHIPLI_API_VIP"'), /already answers/);
+  assert.match(lib('nodes=(203.0.113.5); check_ips 203.0.113.5'), /not a private address/);
+  assert.match(lib('nodes=(10.0.80.300); check_ips 10.0.80.300'), /not an IPv4/);
+  assert.match(lib('address_ok 10.0.80.08'), /not an IPv4/, 'führende Null: bash rechnete oktal');
+  assert.match(lib('nodes=(10.0.80.20); check_ips 10.0.80.20'), /used twice/);
+  assert.match(lib('new_address_ok 10.0.80.12'), /used twice/);
+  const net = 'SHIPLI_GATEWAY=192.168.4.1 SHIPLI_PREFIX=23;';
+  assert.equal(lib(`${net} address_ok 192.168.5.200; echo gut`), 'gut');
+  assert.match(lib(`${net} address_ok 192.168.6.10`), /not in the network/);
+  assert.match(lib(`${net} address_ok 192.168.5.255`), /broadcast/);
+  assert.match(lib(`${net} address_ok 192.168.4.1`), /gateway/);
+  // schluckt ping, verrät sich aber über ARP
+  assert.match(lib('ip() { [ "$2" = flush ] || echo "10.0.80.50 dev vmbr0 lladdr aa:bb:cc:dd:ee:ff REACHABLE"; }; address_ok 10.0.80.50'), /already answers/);
+});
+
+test('Installer: falsche Eingaben fallen sofort auf', () => {
+  const ok = (check: string, value: string) => lib(`${check} '${value}' >/dev/null && echo gut || echo falsch`) === 'gut';
+  for (const [check, good, bad] of [
+    ['host_ok', ['shipli.example.com', '1-2-3-4.sslip.io'], ['https://shipli.example.com', 'shipli', 'shipli.example.com/x', '10.0.0.1', '-a.ch']],
+    ['email_ok', ['a.b+c@example.com'], ['a@b', 'a b@example.com', 'example.com']],
+    ['vlan_ok', ['80'], ['0', '4095', 'x']],
+    ['prefix_ok', ['24'], ['255.255.255.0', '32']],
+    ['proxies_ok', ['10.0.5.41', '10.0.5.41/32 10.0.6.0/24'], ['proxy', '10.0.5.41/33']],
+    ['name_ok', ['shipli', 'web-1'], ['Shipli', '-a', 'a-']],
+  ] as const) {
+    for (const v of good) assert.ok(ok(check, v), `${check} ${v}`);
+    for (const v of bad) assert.ok(!ok(check, v), `${check} ${v}`);
+  }
+  // ohne Fragen gibt es keine zweite Chance, der Grund steht in der Meldung
+  assert.match(lib('SHIPLI_YES=1 SHIPLI_HOST=https://x.ch; ask SHIPLI_HOST frage "" "" host_ok'), /^Error: SHIPLI_HOST: .*without https/);
+});
+
+// Attrappen eines Proxmox-Hosts und zweier weiterer, die nicht im selben Cluster sind: SSH geht dort erst nach ssh-copy-id.
+// Skripte für einen Host kommen per stdin an ssh oder bash, die Antwort hängt an einem Stück ihres Textes
+const proxmox = (check = '') => {
+  const answer = (id: string) => `script=$(cat)
+case "$script" in
+  *machine-id*) echo ${id};;
+  *"route show default"*) echo "vmbr0 - 192.168.1.1 24 192.168.1.1";;
+  *nextid*) echo 100;;
+  *pvesm*) ${check || 'true'};;
+  *"qm config"*) ;;
+  *cloud-images*) exit 1;;
+  *) [ -z "$script" ] || true;;
+esac`;
+  return {
+    qm: '', pveversion: 'echo pve-manager/9.1.1/x', ping: 'exit 1', ip: '', getent: 'exit 2', id: 'echo 0', hostname: 'echo pve',
+    pvesh: `case "$*" in *status*) echo '[{"type":"node","name":"pve","ip":"192.168.1.10"}]';; *) echo '[{"node":"pve","status":"online"}]';; esac`,
+    curl: 'echo 203.0.113.7',
+    // die lokale Maschine: on_host startet bash -s
+    bash: `[ "$1" = -s ] || exec /bin/bash "$@"\n${answer('eins')}`,
+    ssh: `d=$(dirname "$0")/..; h=; for a in "$@"; do case $a in root@*) h=\${a#root@};; esac; done
+[ -f "$d/key-$h" ] || { echo "Permission denied" >&2; exit 255; }
+${answer('$h')}`,
+    'ssh-copy-id': 'd=$(dirname "$0")/..; touch "$d/key-${!##root@}"',
+    'ssh-keygen': '', 'ssh-add': '',
+  };
+};
+
+test('Installer: drei Hosts ohne Cluster, einmal Passwort, Tippfehler fragt nochmals', { skip: !bash5 }, (t) => {
+  const { out, calls, config } = install(t, proxmox(), [
+    '3', '', '', '192.168.1.11', '192.168.1.12', // Anzahl, Name, Hosts
+    '', '', '', '', '', // Bridge, VLAN, Gateway, Netzmaske, DNS
+    '192.168.2.50', '192.168.1.50', '', '', '', '', // erste IP im falschen Netz, dann richtig; der Rest folgt daraus
+    '', 'https://shipli.example.com', 'shipli.example.com', 'ich@example.com', '', '', '', 'n', '', 'go',
+  ]);
+  assert.match(out, /192\.168\.2\.50 is not in the network of the gateway/);
+  assert.match(out, /without https/);
+  assert.match(out, /has no entry yet. Create an A record/);
+  assert.match(calls, /ssh-copy-id .*root@192\.168\.1\.11/);
+  assert.match(calls, /ssh-copy-id .*root@192\.168\.1\.12/);
+  assert.match(config, /^SHIPLI_NODES=192\.168\.1\.50\\ 192\.168\.1\.51\\ 192\.168\.1\.52$/m);
+  assert.match(config, /^SHIPLI_PVE_HOSTS=pve\\ 192\.168\.1\.11\\ 192\.168\.1\.12$/m);
+  assert.match(config, /^SHIPLI_API_VIP=192\.168\.1\.53$/m);
+  assert.match(config, /^SHIPLI_INGRESS_IP=192\.168\.1\.54$/m);
+  assert.match(config, /^SHIPLI_HOST=shipli\.example\.com$/m);
+});
+
+test('Installer: scheitert eine Prüfung, wird nichts angelegt und nichts gespeichert', { skip: !bash5 }, (t) => {
+  const env = { SHIPLI_YES: '1', SHIPLI_NODES: '192.168.1.50', SHIPLI_HOST: 'shipli.example.com', SHIPLI_ADMIN_EMAIL: 'ich@example.com' };
+  const { out, config, status } = install(t, proxmox('echo "ERROR storage \\"local-lvm\\" is missing"'), [], env);
+  assert.match(out, /✖ pve: storage "local-lvm" is missing/);
+  assert.match(out, /nothing was created/);
+  assert.notEqual(status, 0);
+  assert.equal(config, '');
+});
+
+test('Installer: nach einem Abbruch lassen sich die Werte ändern, die alten sind die Vorgabe', { skip: !bash5 }, (t) => {
+  const old = `SHIPLI_NAME=web\nSHIPLI_NODES=192.168.1.60\nSHIPLI_PVE_HOSTS=pve\nSHIPLI_VMIDS=100\nSHIPLI_GATEWAY=192.168.1.1\nSHIPLI_PREFIX=24
+SHIPLI_DNS=192.168.1.1\nSHIPLI_API_VIP=192.168.1.61\nSHIPLI_INGRESS_IP=192.168.1.62\nSHIPLI_BRIDGE=vmbr0\nSHIPLI_STORAGE=falsch\nSHIPLI_HOST=web.example.com
+SHIPLI_ADMIN_EMAIL=ich@example.com\nSHIPLI_PUBLIC_IP=203.0.113.7\nSHIPLI_DOMAIN=203-0-113-7.sslip.io\nSHIPLI_BLOCKED_DOMAINS=example.com\nSHIPLI_TRUSTED_IPS=[]\n`;
+  const { config } = install(t, proxmox(), ['change', '1', '', '', '', '', '', '', '', '', '', '', 'local-zfs', '', '', '', '', '', 'n', '', 'go'], {}, old);
+  assert.match(config, /^SHIPLI_NAME=web$/m);
+  assert.match(config, /^SHIPLI_NODES=192\.168\.1\.60$/m);
+  assert.match(config, /^SHIPLI_STORAGE=local-zfs$/m);
+  assert.match(config, /^SHIPLI_HOST=web\.example\.com$/m);
+});
+
+test('check-host.sh: Speicher, Bridge und Proxmox-Version', { skip: process.platform !== 'linux' }, (t) => {
+  const check = (args: string[], free: number) => run(t, 'install/check-host.sh', {}, {
+    pveversion: 'echo pve-manager/7.4-3/x', curl: '', 'ovs-vsctl': '[ "$2" = vmbr0 ]', nproc: 'echo 8',
+    pvesm: `echo "Name Type Status Total Used Available %"; echo "local-lvm lvmthin active 999999999 1 ${free} 1.00%"; echo "nas nfs inactive 0 0 0 0.00%"`,
+  }, args).out;
+  const good = check(['local-lvm', 'vmbr0', '4', '1', '60G', '1'], 100 * 1024 ** 2);
+  assert.match(good, /ERROR Proxmox VE 7 is too old/);
+  assert.doesNotMatch(good, /storage|bridge|RAM|CPU/);
+  assert.match(check(['local-lvm', 'vmbr0', '4', '1', '60G', '1'], 30 * 1024 ** 2), /WARN storage "local-lvm" has 30 GB left/);
+  assert.match(check(['local-lvm', 'vmbr0', '4', '1', '60G', '3'], 30 * 1024 ** 2), /ERROR storage "local-lvm" has only 30 GB left/);
+  const bad = check(['nas', 'vmbr9', '16', '99999999', '60G', '1'], 1);
+  assert.match(bad, /ERROR storage "nas" is missing, off .* Available here: local-lvm$/m);
+  assert.match(bad, /ERROR network bridge "vmbr9" does not exist/);
+  assert.match(bad, /ERROR the host has 8 CPU threads/);
+  assert.match(bad, /ERROR the host has \d+ MB RAM/);
 });
 
 // save() schreibt die Konfiguration nach jedem update neu, was in der Liste fehlt, ist danach weg
