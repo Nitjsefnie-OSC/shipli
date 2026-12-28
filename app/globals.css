@@ -104,6 +104,21 @@ a.link:hover, button.link:hover { text-decoration-thickness: 2.5px; }
 .tile:hover { transform: translate(-2px, -2px); box-shadow: 7px 7px 0 var(--shadow); }
 .tile:active { transform: translate(4px, 4px); box-shadow: 1px 1px 0 var(--shadow); transition-duration: 0.08s; }
 
+/* Nummer oder Haken in „Erste Schritte“ */
+.step-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.step-mark.done { background: var(--ok); color: var(--on-color); }
+
 /* Zeilen in einer Karte, durch Haarlinien getrennt */
 .rows > * + * { border-top: 1px solid var(--hair); }
 
