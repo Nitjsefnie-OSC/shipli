@@ -110,6 +110,18 @@ Once you are logged in, go to "New project" and create your GitHub App (one per 
 
 New clusters encrypt Kubernetes secrets in etcd. A cluster installed before December 2026 does not; turn it on with the k3s procedure for [existing clusters](https://docs.k3s.io/cli/secrets-encrypt#enable-secrets-encryption-on-an-existing-cluster) (`secrets-encryption: true` goes into `/etc/rancher/k3s/config.yaml` on every node). Take a snapshot with `k3s etcd-snapshot save` first.
 
+### Mail
+
+With an SMTP server Shipli sends invites, links for a forgotten password and an alarm when a backup is missing. Create this secret and restart Shipli:
+
+```sh
+kubectl -n shipli-system create secret generic shipli-smtp \
+  --from-literal=url='smtps://user:password@mail.example.com:465' --from-literal=from='Shipli <shipli@example.com>'
+kubectl -n shipli-system rollout restart deploy/shipli
+```
+
+Without it, the admin creates these links under "Users" and passes them on.
+
 ### Backups
 
 Backups are off until you give Shipli an S3 bucket. Set `SHIPLI_BACKUP_TARGET` and `SHIPLI_BACKUP_ENDPOINT` in `~/.config/shipli/shipli.env`, put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)) and run `infra/manifests-sync.sh --apply` from `~/shipli/current`. Longhorn then saves all volumes hourly and daily, and the Shipli database is dumped every hour.

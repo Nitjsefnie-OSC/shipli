@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { acceptInvite, approveInviteRequest, changePassword, checkPassword, clientIp, createApiToken, createFirstAdmin, createInvite, getRegistration, hashPassword, inviteByToken, listInviteRequests, login, register, rejectInviteRequest, setRegistration, userByApiToken, userBySession, verifyPassword } from './auth.ts';
+import { acceptInvite, approveInviteRequest, changePassword, checkPassword, clientIp, createApiToken, createFirstAdmin, createInvite, getRegistration, hashPassword, inviteByToken, listInviteRequests, login, register, rejectInviteRequest, requestPasswordReset, resetByToken, resetPassword, setRegistration, userByApiToken, userBySession, verifyPassword } from './auth.ts';
 import { concurrentBuilds, createProject, deploysAhead, failStaleDeploys, getDeployment, getProject, listProjects, startDeploy, startDeploysForPush, startPending } from './projects.ts';
 import { sql } from './db.ts';
 
@@ -186,6 +186,105 @@ test('Passwort ändern: altes nötig, andere Geräte abgemeldet, eigene Session 
   assert.equal(await userByApiToken(`Bearer ${token}`), undefined);
   assert.equal(await login(email, 'altes-passwort'), undefined);
   assert.ok(await login(email, 'neues-passwort'));
+});
+
+// wie „Passwort vergessen?“ in der Oberfläche; gibt den Token aus der Mail zurück, sonst undefined
+async function forgot(email: string, ip?: string) {
+  let sent: string | undefined;
+  const run = await requestPasswordReset(email, async (to, token) => {
+    assert.equal(to, email.trim().toLowerCase());
+    sent = token;
+  }, ip);
+  await run();
+  return sent;
+}
+
+test('Passwort vergessen: neues Passwort beendet alle Sessions, Tokens und anderen Links', db, async () => {
+  const name = `t${suffix}-vergessen`;
+  const email = `${name}@example.com`;
+  const old = await acceptInvite(await createInvite(email, name), 'altes-passwort');
+  const user = (await userBySession(old))!;
+  const api = `Bearer ${await createApiToken(user.id, 'agent')}`;
+  const [first, second] = [(await forgot(email))!, (await forgot(` ${email.toUpperCase()} `))!];
+  assert.equal((await sql`SELECT 1 FROM password_resets WHERE token_hash IN (${first}, ${second})`).length, 0, 'nur der Hash steht in der DB');
+  assert.equal((await resetByToken(first))?.email, email);
+  assert.ok(await login(email, 'altes-passwort'), 'bis der Link benutzt wird, gilt das alte');
+
+  await assert.rejects(resetPassword(first, 'kurz'), /mindestens/);
+  const session = await resetPassword(first, 'neues-passwort');
+  assert.equal((await userBySession(session))?.id, user.id);
+  assert.equal(await userBySession(old), undefined);
+  assert.equal(await userByApiToken(api), undefined);
+  assert.equal(await login(email, 'altes-passwort'), undefined);
+  assert.ok(await login(email, 'neues-passwort'));
+  for (const used of [first, second, 'erfunden']) await assert.rejects(resetPassword(used, 'noch-ein-passwort'), /schon benutzt/);
+});
+
+test('Passwort vergessen: Link nur einmal, auch bei gleichzeitigen Klicks, und nur 1 Stunde', db, async () => {
+  const user = await newUser('einmal');
+  const token = (await forgot(user.email))!;
+  const results = await Promise.allSettled(['a', 'b', 'c'].map((x) => resetPassword(token, `passwort-von-${x}`)));
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+
+  const late = (await forgot(user.email))!;
+  const [{ minutes }] = await sql<{ minutes: number }[]>`SELECT round(extract(epoch FROM expires_at - now()) / 60)::int AS minutes FROM password_resets WHERE user_id = ${user.id}`;
+  assert.equal(minutes, 60);
+  await sql`UPDATE password_resets SET expires_at = now() - interval '1 second' WHERE user_id = ${user.id}`;
+  assert.equal(await resetByToken(late), undefined);
+  await assert.rejects(resetPassword(late, 'neues-passwort'), /abgelaufen/);
+});
+
+test('Passwort vergessen: Passwort im Konto geändert, dann gilt ein offener Link nicht mehr', db, async () => {
+  const user = await newUser('offen');
+  const token = (await forgot(user.email))!;
+  await changePassword(user, 'langes-passwort', 'neues-passwort', 'andere-session');
+  assert.equal(await resetByToken(token), undefined);
+});
+
+test('Passwort vergessen: ein gesperrtes Konto bleibt zu', db, async () => {
+  const user = await newUser('zu');
+  const token = (await forgot(user.email))!;
+  await sql`UPDATE users SET suspended_at = now() WHERE id = ${user.id}`;
+  assert.equal(await resetByToken(token), undefined);
+  await assert.rejects(resetPassword(token, 'neues-passwort'), /abgelaufen/);
+  assert.equal(await forgot(user.email), undefined, 'keine Mail');
+});
+
+test('Passwort vergessen: die Antwort verrät nicht, ob es das Konto gibt', db, async () => {
+  const user = await newUser('still');
+  const nobody = `t${suffix}-niemand@example.com`;
+  let mails = 0;
+  const send = async () => { mails++; };
+  const known = await requestPasswordReset(user.email, send);
+  const unknown = await requestPasswordReset(nobody, send);
+  // vor der Antwort ist noch nichts nachgeschlagen und nichts angelegt
+  assert.equal(mails, 0);
+  assert.equal((await sql`SELECT 1 FROM password_resets WHERE user_id = ${user.id}`).length, 0);
+  await unknown();
+  assert.equal(mails, 0);
+  await known();
+  assert.equal(mails, 1);
+  // auch die Sperre greift für beide gleich
+  for (const email of [user.email, nobody]) {
+    for (let i = 0; i < 4; i++) await requestPasswordReset(email, send);
+    await assert.rejects(requestPasswordReset(email, send), /Zu viele Anfragen/);
+  }
+  await (await requestPasswordReset(`${'x'.repeat(5000)}@example.com`, send))();
+  assert.equal(mails, 1);
+});
+
+test('Passwort vergessen: Grenze pro Adresse, auch gleichzeitig und ohne den Login zu sperren', db, async () => {
+  const user = await newUser('grenze');
+  const ip = `203.0.113.${Math.floor(Math.random() * 200)}`;
+  await sql`DELETE FROM login_failures WHERE key LIKE ${`%:${ip}`}`;
+  const tried = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => requestPasswordReset(`t${suffix}-g${i}@example.com`, async () => {}, ip)));
+  assert.ok(tried.filter((r) => r.status === 'fulfilled').length <= 5);
+  // abgelehnte zählen nicht, gleichzeitig können also weniger als fünf gezählt sein: den Rest nacheinander auffüllen
+  for (let i = 0; i < 5; i++) await requestPasswordReset(`t${suffix}-h${i}@example.com`, async () => {}, ip).catch(() => {});
+  await assert.rejects(requestPasswordReset(user.email, async () => {}, ip), /Zu viele Anfragen/);
+  assert.ok(await forgot(user.email, '198.51.100.9'));
+  assert.ok(await login(user.email, 'langes-passwort', ip));
+  await sql`DELETE FROM login_failures WHERE key IN (${`reset-ip:${ip}`}, 'reset-ip:198.51.100.9')`;
 });
 
 test('Login-Sperre pro IP: viele E-Mails von derselben IP', db, async () => {

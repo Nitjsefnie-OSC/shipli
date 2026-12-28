@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { acceptInvite, createApiToken, createInvite, createSession, login, userByApiToken, userBySession, type User } from './auth.ts';
-import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, setEnv, setStopped, setSuspended, startDeploy, startDeploysForPush } from './projects.ts';
+import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, userByApiToken, userBySession, type User } from './auth.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, startDeploy, startDeploysForPush } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { imageBytes } from './deploy.ts';
 import { sql } from './db.ts';
@@ -235,6 +235,17 @@ test('Admin sperrt ein Konto: kein Zugang, kein Deploy, Apps stehen; entsperrt l
   assert.deepEqual([pods.get('laeuft'), pods.get('steht')], [1, 0]);
   assert.ok(await login(u.email, 'langes-passwort'));
   assert.ok(await userByApiToken(token));
+});
+
+test('Link für ein neues Passwort erzeugen nur Admins, nie für sich selbst oder ein gesperrtes Konto', db, async () => {
+  const [admin, u, other] = [await newAdmin('chef3'), await newUser('vergesslich'), await newUser('neugierig')];
+  await assert.rejects(resetUserPassword(other, u.id), /nur ein Admin/);
+  await assert.rejects(resetUserPassword(admin, admin.id), /eigenes Konto/);
+  await assert.rejects(resetUserPassword(admin, NaN), /nicht gefunden/);
+  await resetPassword(await resetUserPassword(admin, u.id), 'neues-passwort');
+  assert.ok(await login(u.email, 'neues-passwort'));
+  await setSuspended(admin, u.id, true);
+  await assert.rejects(resetUserPassword(admin, u.id), /gesperrt/);
 });
 
 test('Während eines Builds gesperrt: die App bleibt danach nicht laufen', db, async () => {
