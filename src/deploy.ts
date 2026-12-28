@@ -14,8 +14,11 @@ import {
   type V1ResourceQuotaStatus,
 } from '@kubernetes/client-node';
 import { quotaManifests, type Limits } from './limits.ts';
+import { validateEnvKey } from './env-file.ts';
 import { parseQuantity } from './metrics.ts';
 import { GATE_PORT, PUSH_GATE, readGateLog } from './push-gate.ts';
+
+export { validateEnvKey };
 
 const registryPush = process.env.SHIPLI_REGISTRY_PUSH ?? process.env.SHIPLI_REGISTRY ?? 'k3d-shipli-registry:5000';
 const config = {
@@ -37,9 +40,6 @@ const config = {
 
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/; // kein "--", damit "<projekt>--<user>" eindeutig bleibt
 const REPO = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
-const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
-// diese Namen setzt Shipli selbst im Build- oder App-Container
-const RESERVED_ENV = new Set(['PORT', 'REPO', 'SHA', 'RAILPACK_VERSION', 'SHIPLI_ENV_KEYS', 'SHIPLI_GIT_TOKEN', 'BUILDKITD_FLAGS', 'SHIPLI_DOCKERFILE', 'SHIPLI_BUILD_ARGS', 'SHIPLI_BUILD_END']);
 const PORT = 3000;
 const BUILD_SECONDS = 900;
 // Schritt-Zeilen von Shipli; die normale Log-Ansicht zeigt nur diese, Fehler und was vor einem Fehler kam
@@ -85,11 +85,6 @@ export function validateName(what: string, v: string): void {
 
 /** „Jass App“ → „jass-app“: aus dem Namen wird ein Teil der Adresse. */
 export const toName = (v: string) => v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-
-export function validateEnvKey(key: string): void {
-  if (!ENV_KEY.test(key) || key.length > 100) throw new Error(`Variable "${key}": nur Buchstaben, Ziffern und _, nicht mit einer Ziffer am Anfang`);
-  if (RESERVED_ENV.has(key)) throw new Error(`Variable "${key}" setzt Shipli selbst`);
-}
 
 // Ordner über diesen Pfaden machen den Container kaputt; /app ist der Code aus dem Image
 const SYSTEM_PATHS = ['/app', '/proc', '/sys', '/dev', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/run', '/var/run', '/tmp'];

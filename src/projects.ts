@@ -387,20 +387,29 @@ export async function listEnvKeys(userId: number, projectId: number): Promise<st
 
 const MAX_ENV_BYTES = 2 ** 20;
 
-export async function setEnv(userId: number, projectId: number, key: string, value: string): Promise<void> {
-  validateEnvKey(key);
-  if (value.length > 32_768) throw new Error('Wert ist zu lang (höchstens 32 KB)');
+export const setEnv = (userId: number, projectId: number, key: string, value: string): Promise<void> => setEnvs(userId, projectId, { [key]: value });
+
+/** Mehrere auf einmal, alle oder keine; andere Variablen des Projekts bleiben. */
+export async function setEnvs(userId: number, projectId: number, env: Record<string, string>): Promise<void> {
+  const entries = Object.entries(env);
+  if (!entries.length) throw new Error('Keine Variablen gefunden');
+  for (const [key, value] of entries) {
+    validateEnvKey(key);
+    if (value.length > 32_768) throw new Error(entries.length > 1 ? `Wert von ${key} ist zu lang (höchstens 32 KB)` : 'Wert ist zu lang (höchstens 32 KB)');
+  }
   if (!isId(projectId)) throw new Error('Projekt nicht gefunden');
   await sql.begin(async (tx) => {
     // FOR UPDATE: gleichzeitige Anfragen können die Grenze nicht gemeinsam überschreiten
     const [p] = await tx`SELECT id FROM projects WHERE id = ${projectId} AND user_id = ${userId} FOR UPDATE`;
     if (!p) throw new Error('Projekt nicht gefunden');
-    const others = await tx<{ key: string; value: string }[]>`SELECT key, value FROM project_env WHERE project_id = ${projectId} AND key <> ${key}`;
-    const bytes = others.reduce((n, e) => n + Buffer.byteLength(e.key + unseal(e.value, envAt(projectId, e.key))), 0);
+    const others = await tx<{ key: string; value: string }[]>`SELECT key, value FROM project_env WHERE project_id = ${projectId} AND key <> ALL(${entries.map(([key]) => key)})`;
+    const size = (list: [string, string][]) => list.reduce((n, [key, value]) => n + Buffer.byteLength(key + value), 0);
     // mehr fasst das Secret in Kubernetes ohnehin nicht, der Deploy bräche erst dort ab
-    if (bytes + Buffer.byteLength(key + value) > MAX_ENV_BYTES) throw new Error('Die Variablen eines Projekts dürfen zusammen höchstens 1 MB haben');
-    await tx`INSERT INTO project_env (project_id, key, value) VALUES (${projectId}, ${key}, ${seal(value, envAt(projectId, key))})
-      ON CONFLICT (project_id, key) DO UPDATE SET value = EXCLUDED.value`;
+    if (size(others.map((e) => [e.key, unseal(e.value, envAt(projectId, e.key))])) + size(entries) > MAX_ENV_BYTES) throw new Error('Die Variablen eines Projekts dürfen zusammen höchstens 1 MB haben');
+    for (const [key, value] of entries) {
+      await tx`INSERT INTO project_env (project_id, key, value) VALUES (${projectId}, ${key}, ${seal(value, envAt(projectId, key))})
+        ON CONFLICT (project_id, key) DO UPDATE SET value = EXCLUDED.value`;
+    }
   });
 }
 

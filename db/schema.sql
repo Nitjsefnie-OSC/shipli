@@ -257,3 +257,21 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS mail_token text NOT NULL DEFAULT repl
 
 -- Grenzen, die der Admin beim Freigeben einer Anfrage wählt (Spalten *_limit und max_projects von users); NULL: Standard
 ALTER TABLE invites ADD COLUMN IF NOT EXISTS limits jsonb;
+
+-- Importe in die Datenbank eines Projekts (src/db-import.ts). Nie die Verbindungs-URL: die liegt nur kurz als Secret beim Job
+CREATE TABLE IF NOT EXISTS database_imports (
+  id serial PRIMARY KEY,
+  project_id int NOT NULL REFERENCES projects ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed')),
+  source text NOT NULL CHECK (source IN ('file', 'url')),
+  job text NOT NULL,                       -- Name des Jobs im Namespace des Users
+  secret boolean NOT NULL DEFAULT false,   -- Secret mit den Zugangsdaten noch da
+  code text,                               -- warum er scheiterte
+  message text NOT NULL DEFAULT '',
+  notes text[] NOT NULL DEFAULT '{}',      -- was wegfiel, z. B. Extensions des alten Anbieters
+  bytes bigint NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+-- höchstens ein laufender pro Datenbank, auch bei zwei gleichzeitigen Klicks
+CREATE UNIQUE INDEX IF NOT EXISTS one_import_per_project ON database_imports (project_id) WHERE status = 'running';

@@ -9,12 +9,13 @@ import { join } from 'node:path';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { KubeConfig, type V1Job } from '@kubernetes/client-node';
 import { acceptInvite, createApiToken, createInvite, createSession, login, resetPassword, setMails, setUserLang, unsubscribe, userByApiToken, userBySession, type User } from './auth.ts';
-import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, getDeployment, getProject, listEnvKeys, resetUserPassword, setEnv, setEnvs, setStopped, setSuspended, failStaleDeploys, rollbackTargets, startDeploy, startDeploysForPush, startRollback } from './projects.ts';
 import { countLostUploads, registryRoom } from './limits.ts';
 import { watchCrashes } from './alarm.ts';
 import { refreshPolicies } from './databases.ts';
 import { dumpDatabase } from './db-dump.ts';
 import { envHash, imageBytes, runtimeLog } from './deploy.ts';
+import { envAt, unseal } from './crypt.ts';
 import { sql } from './db.ts';
 
 // Deploy von Anfang bis Ende gegen eine nachgebaute Kubernetes-API auf localhost, ohne Cluster und ohne GitHub
@@ -538,6 +539,24 @@ test('Variablen eines Projekts: zusammen höchstens 1 MiB, auch bei gleichzeitig
   await setEnv(u.id, id, 'KLEIN', 'wert');
   assert.equal((await listEnvKeys(u.id, id)).length, 16);
   await assert.rejects(createProject(u, 'lang', `https://github.com/lueli11/${'x'.repeat(1000)}`), /Repo/);
+});
+
+test('Viele Variablen auf einmal: alle oder keine, die anderen bleiben', db, async () => {
+  const u = await newUser('envs');
+  const other = await newUser('envsx');
+  const id = await createProject(u, 'app', 'https://github.com/lueli11/webseite');
+  const values = async () => Object.fromEntries((await sql`SELECT key, value FROM project_env WHERE project_id = ${id}`).map((r) => [r.key, unseal(r.value, envAt(id, r.key))]));
+  await setEnv(u.id, id, 'BLEIBT', 'ja');
+  await setEnvs(u.id, id, { A: '1', B: 'x\ny' });
+  await setEnvs(u.id, id, { A: '2' });
+  const before = { BLEIBT: 'ja', A: '2', B: 'x\ny' };
+  assert.deepEqual(await values(), before);
+  const big = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`K${i}`, 'x'.repeat(32_000)]));
+  for (const [env, why] of [[{}, /Keine Variablen/], [{ C: '1', PORT: '1' }, /setzt Shipli selbst/], [{ C: '1', D: 'x'.repeat(32_769) }, /Wert von D ist zu lang/], [big, /höchstens 1 MB/]] as const) {
+    await assert.rejects(setEnvs(u.id, id, env), why);
+  }
+  await assert.rejects(setEnvs(other.id, id, { A: '3' }), /Projekt nicht gefunden/);
+  assert.deepEqual(await values(), before);
 });
 
 test('Platz in zot: die Grenze gilt für den Build, abgebrochene Uploads zählen mit, voll heisst kein Build', db, async () => {

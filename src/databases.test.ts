@@ -6,6 +6,7 @@ import { KubeConfig, KubernetesObjectApi } from '@kubernetes/client-node';
 import { appManifests, apply, quotaShortfall, validate } from './deploy.ts';
 import { dbManifests, dbPods, isReady } from './databases.ts';
 import { dumpManifests } from './db-dump.ts';
+import { loadManifests } from './db-load.ts';
 
 const limits = { cpu_limit: 1000, memory_limit: 2048, storage_limit: 5120, max_projects: 3, volume_limit: 1024 };
 const api = { ips: ['10.0.0.11', 'fd00::1'], port: 6443 };
@@ -86,6 +87,7 @@ test('Was Shipli anwendet, kommt vollständig bei Kubernetes an', async () => {
     const sent = [
       ...appManifests({ ...input, volume: { path: '/data', mib: 512 } }, 'f'.repeat(40)), ...appManifests({ ...input, replicas: 2 }, 'f'.repeat(40)),
       ...dbManifests('nino', 'blog', 1024, 2, api), ...dumpManifests('nino', 'blog', 'geheim'),
+      ...loadManifests('nino', 'blog', { name: 'blog-i1', sizeMib: 1024, replace: true, from: { secret: 'blog-i1' } }),
     ];
     for (const obj of sent) {
       await apply(objects, obj);

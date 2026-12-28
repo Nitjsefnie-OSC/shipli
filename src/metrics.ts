@@ -205,6 +205,8 @@ export function startCollector(): void {
     void watchCrashes(kc).catch((err) => console.warn(`Abgestürzte Apps: ${(err as Error).message}`));
     await failStaleDeploys();
     await resumePending();
+    const { syncImports } = await import('./db-import.ts');
+    void syncImports().catch((err) => console.warn(`Importe: ${(err as Error).message}`));
     return collect(kc);
   }).then(
     (r) => {

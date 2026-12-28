@@ -15,6 +15,9 @@ import { listDomains } from '../../../src/domains.ts';
 import { getT } from '../../i18n.ts';
 import { LocalTime } from '../../lang.tsx';
 import { DownloadDatabase } from './download.tsx';
+import { ImportDatabase } from './import.tsx';
+import { EnvImport } from './env-import.tsx';
+import { lastImport } from '../../../src/db-import.ts';
 
 type Search = { error?: string; in?: string; value?: string; deployment?: string; saved?: string; tab?: string; pod?: string };
 
@@ -37,6 +40,7 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
   const [deployments, envKeys, domains, db] = await Promise.all([listDeployments(user.id, project.id), listEnvKeys(user.id, project.id), listDomains(user.id, project.id), getDatabase(user.id, project.id)]);
   // Stand nur im Reiter abfragen, sonst kostet jede Seite einen Aufruf an die API
   const dbState = tab === 'datenbank' && db ? await databaseState(user.name, project.name).catch(() => undefined) : undefined;
+  const lastDbImport = tab === 'datenbank' && db ? await lastImport(user.id, project.id) : undefined;
   const rollback = tab === 'deployments' && deployments[0]?.status !== 'building' ? await rollbackTargets(user, project.id) : [];
   // Hauptdomain erst zeigen, wenn ihr Zertifikat angelegt ist (vorher antwortet sie nicht über HTTPS)
   const primary = domains.find((d) => d.is_primary && d.status === 'cert');
@@ -268,6 +272,7 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
                 <label className="field min-w-44 flex-1"><span>{t('Wert')}</span><input name="value" type="password" autoComplete="off" /></label>
                 <Submit className="btn-primary" busy={t('Speichert …')}>{t('Speichern')}</Submit>
               </form>
+              <EnvImport projectId={project.id} existing={envKeys} dbEnv={db?.env_name ?? null} />
             </section>
           )}
 
@@ -348,6 +353,7 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
                     <p className="min-w-48 flex-1 text-sm text-muted">{t('Alle Daten als SQL-Datei (.sql.gz), zum Einspielen mit psql. Der Download beginnt nach einigen Sekunden und braucht so lange 256 MiB RAM aus deiner Grenze.')}</p>
                     <DownloadDatabase projectId={project.id} />
                   </div>
+                  <ImportDatabase projectId={project.id} project={project.name} initial={lastDbImport ?? null} />
                   <form action={deleteDatabaseAction} className="mt-4 flex flex-wrap items-end gap-3 border-t-2 border-line pt-4">
                     <input type="hidden" name="projectId" value={project.id} />
                     <label className="field min-w-48 flex-1"><span>{t('Datenbank mit allen Daten löschen. Zum Bestätigen')} <strong className="text-ink">{project.name}</strong> {t('eintippen')}</span>
