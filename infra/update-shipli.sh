@@ -53,15 +53,22 @@ fi
 
 # Das ganze Manifest der alten Version, nicht nur das Image: Umgebung, Rechte und Policies gehören dazu. Fehlt ihr Ordner,
 # bleibt nur das Image. Das alte Image läuft mit dem neuen Schema, die Datenbank bleibt also, wie sie ist
+deployments() { awk '/^---/ {f=0} /^kind: Deployment$/ {f=1} f && /^  name: / {print $2; f=0}' "$1" | sort; }
 back() {
-  local manifest
+  local manifest d
   if [ -f "$old_src/deploy/shipli.yaml" ]; then
     manifest=$(cd "$old_src" && . infra/env.sh && SHIPLI_IMAGE=$old infra/render.sh deploy/shipli.yaml) || return 1
     k apply -f - <<<"$manifest" >/dev/null || return 1
+    # Dienste, die erst die neue Version kennt, blieben sonst mit dem gescheiterten Image stehen
+    for d in $(comm -23 <(deployments deploy/shipli.yaml) <(deployments "$old_src/deploy/shipli.yaml")); do
+      k -n shipli-system delete deploy "$d" --ignore-not-found >/dev/null || return 1
+    done
   else
     k -n shipli-system set image deploy/shipli "shipli=$old" >/dev/null || return 1
     k -n shipli-system set image deploy/zot-sync "zot-sync=$old" >/dev/null || return 1
     k -n shipli-system set image cronjob/backup-waechter "backup-waechter=$old" >/dev/null || return 1
+    [ -z "$(k -n shipli-system get deploy wiederherstellen --ignore-not-found -o name)" ] ||
+      k -n shipli-system set image deploy/wiederherstellen "wiederherstellen=$old" >/dev/null || return 1
   fi
   k -n shipli-system rollout status deploy/shipli --timeout=300s >/dev/null || return 1
   k -n shipli-system rollout status deploy/zot-sync --timeout=120s >/dev/null || return 1

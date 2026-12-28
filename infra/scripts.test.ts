@@ -309,7 +309,7 @@ case $args in
   "uncordon "*) log "uncordon $(node)"; echo > "$C/cordoned.$(node)" ;;
   "drain "*) log "drain $(node)"; [ "$(val fail)" = "drain $(node)" ] && { echo "Cannot evict pod" >&2; exit 1; }
     [ "$(val fail)" = "ctrl-c $(node)" ] && kill -INT "$(val pid)"; true ;;
-  *"delete pod"*) log "$args" ;;
+  *"delete pod"*|*"delete deploy"*) log "$args" ;;
   *"get pod -l cnpg.io/cluster=shipli-db"*) echo pod/shipli-db-1 ;;
   *"exec"*"count(*) FROM deployments"*) echo 0 ;;
   *pg_dump*) log pg_dump; [ "$(val fail)" = pg_dump ] && exit 1; echo PGDMP ;;
@@ -357,7 +357,9 @@ function release(t: { after(fn: () => void): void }) {
   const c = cluster(t, 3);
   const old = join(c.dir, 'home/shipli/v1');
   for (const d of ['infra', 'deploy']) cpSync(d, join(old, d), { recursive: true });
-  writeFileSync(join(old, 'deploy/shipli.yaml'), `# Manifest von v1\n${readFileSync('deploy/shipli.yaml', 'utf8')}`);
+  // v1 kennt den Dienst zum Wiederherstellen noch nicht
+  const manifest = readFileSync('deploy/shipli.yaml', 'utf8').split('\n---\n').filter((d) => !/^kind: Deployment\nmetadata:\n  name: wiederherstellen$/m.test(d)).join('\n---\n');
+  writeFileSync(join(old, 'deploy/shipli.yaml'), `# Manifest von v1\n${manifest}`);
   symlinkSync(old, join(c.dir, 'home/shipli/current'));
   return { ...c, old, dumps: () => (existsSync(join(c.dir, 'config/dumps')) ? readdirSync(join(c.dir, 'config/dumps')) : []),
     update: (version: string, env = {}) => c.go('install/proxmox.sh', ['update', version], { SHIPLI_FETCHED: '1', SHIPLI_VERSION: version, ...env }) };
@@ -517,7 +519,7 @@ describe('Updates', { concurrency: 4 }, () => {
         const c = release(t);
         const r = await c.update(version);
         assert.equal(r.status, 1, r.out);
-        assert.deepEqual(r.steps.slice(-2), [`apply ghcr.io/lueli11/shipli@sha256:${version}`, 'apply ghcr.io/lueli11/shipli@sha256:alt altes Manifest']);
+        assert.deepEqual(r.steps.slice(-3), [`apply ghcr.io/lueli11/shipli@sha256:${version}`, 'apply ghcr.io/lueli11/shipli@sha256:alt altes Manifest', '-n shipli-system delete deploy wiederherstellen --ignore-not-found']);
         assert.match(r.out, /Letzte Zeile vor dem Absturz[\s\S]*back on the previous version[\s\S]*did NOT happen, the configuration still names v1[\s\S]*Database dump from before/);
         assert.match(readFileSync(c.config, 'utf8'), /^SHIPLI_VERSION=v1$/m);
         assert.equal(readFileSync(join(c.dir, 'home/shipli/current/deploy/shipli.yaml'), 'utf8').split('\n')[0], '# Manifest von v1');

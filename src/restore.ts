@@ -88,6 +88,8 @@ export async function startRestore(user: User, projectId: number, kind: Kind, so
       await tx`SELECT 1 FROM projects WHERE id = ${projectId} AND user_id = ${user.id} FOR UPDATE`;
       const [building] = await tx`SELECT 1 FROM deployments WHERE project_id = ${projectId} AND status = 'building' AND alive_at > now() - interval '2 minutes'`;
       if (building) throw new Error('Es läuft noch ein Build, bitte warten bis er fertig ist');
+      const [importing] = kind === 'database' ? await tx`SELECT 1 FROM database_imports WHERE project_id = ${projectId} AND status = 'running'` : [];
+      if (importing) throw new Error('Für diese Datenbank läuft schon ein Import');
       const [r] = await tx<{ id: number }[]>`INSERT INTO restores (project_id, kind, source, at) VALUES (${projectId}, ${kind}, ${source}, ${backup.at}) RETURNING id`;
       return r.id;
     });

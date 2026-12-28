@@ -11,6 +11,7 @@ import { apply, defaultPod, labels, namespaceOf, quotaShortfall } from './deploy
 import { CHUNK_BYTES } from './import-upload.ts';
 import { getLimits } from './limits.ts';
 import { getProject } from './projects.ts';
+import { refuseRestoring } from './restore-lock.ts';
 
 // so lange darf der Pod zum Starten brauchen (Image holen, Node voll)
 const START_MS = 5 * 60_000;
@@ -154,7 +155,12 @@ export async function startImport(user: User, projectId: number, input: ImportIn
   const job = `${project.name}-i${randomBytes(4).toString('hex')}`;
   let id: number;
   try {
-    [{ id }] = await sql<{ id: number }[]>`INSERT INTO database_imports (project_id, source, job, secret) VALUES (${projectId}, ${source ? 'url' : 'file'}, ${job}, ${!!source}) RETURNING id`;
+    [{ id }] = await sql.begin(async (tx) => {
+      // startRestore (src/restore.ts) sperrt dieselbe Zeile: ein Import liefe sonst in eine Datenbank, die gerade getauscht wird
+      await tx`SELECT 1 FROM projects WHERE id = ${projectId} FOR UPDATE`;
+      await refuseRestoring(tx, user.id, projectId);
+      return tx<{ id: number }[]>`INSERT INTO database_imports (project_id, source, job, secret) VALUES (${projectId}, ${source ? 'url' : 'file'}, ${job}, ${!!source}) RETURNING id`;
+    });
   } catch (err) {
     if ((err as { code?: string }).code === '23505') throw new Error('Für diese Datenbank läuft schon ein Import');
     throw err;

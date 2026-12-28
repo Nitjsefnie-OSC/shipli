@@ -534,6 +534,9 @@ test('während des Zurückholens: kein Deploy, Stoppen oder Löschen, ein Push w
   await startRestore(d.user, d.id, 'database', d.backup, 'blog');
   await assert.rejects(deleteDatabase(d.user, d.id, 'blog'), busy);
   await run(d, 'database');
+  // und umgekehrt: während eines Imports kein Zurückholen der Datenbank
+  await sql`INSERT INTO database_imports (project_id, source, job) VALUES (${d.id}, 'file', 'blog-i1')`;
+  await assert.rejects(startRestore(d.user, d.id, 'database', d.backup, 'blog'), /läuft schon ein Import/);
 
   // umgekehrt: während eines Builds kein Zurückholen
   await sql`INSERT INTO deployments (project_id) VALUES (${s.id})`;
@@ -548,6 +551,8 @@ test('neuer Cluster: alles Fehlende kommt zurück, danach deployt Shipli, und ei
   const emptyId = await newProject(empty);
   await sql`INSERT INTO project_databases (project_id, size_mib) VALUES (${emptyId}, 1024)`;
   const broken = await setup('folder');
+  // eigener Branch: startPending nimmt einen gemerkten Commit nur, wenn der Branch dazu passt
+  await sql`UPDATE projects SET branch = 'release' WHERE id = ${f.id}`;
   for (const id of [f.id, both.id, emptyId, broken.id]) await sql`INSERT INTO deployments (project_id, status, sha) VALUES (${id}, 'done', ${'a'.repeat(40)})`;
   const backups = [f, both].map((s) => get('backups', s.backup, 'longhorn-system')!);
   store.clear();
