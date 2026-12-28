@@ -76,12 +76,12 @@ run() {
   check zu node-ssh $first 22
   check zu kubelet $first 10250
   check zu k8s-api-vip $SHIPLI_API_VIP 6443
-  check zu k8s-api-node ${nodes[-1]} 6443
+  check zu k8s-api-node ${nodes[@]: -1} 6443
   check zu k8s-api-svc 10.43.0.1 443
   check zu zot-svc zot.zot.svc.cluster.local 5000
   check zu zot-0 zot-0.zot.svc.cluster.local 5000
   check zu zot-1 zot-1.zot.svc.cluster.local 5000
-  check zu zot-nodeport ${nodes[-1]} 30500
+  check zu zot-nodeport ${nodes[@]: -1} 30500
   check zu postgres shipli-db-rw.shipli-system.svc.cluster.local 5432
   check zu postgres-replika shipli-db-r.shipli-system.svc.cluster.local 5432
   check zu shipli-ui shipli.shipli-system.svc.cluster.local 80

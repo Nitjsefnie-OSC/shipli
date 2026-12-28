@@ -30,6 +30,8 @@ spec:
           src=$(ls -1 $FILES 2>/dev/null | sort | tail -1)
           [ -n "$src" ] || { echo "There is no dump in this backup" >&2; exit 1; }
           echo "Dump: $(basename "$src")"
+          # kube-router lässt einen neuen Pod erst nach ein paar Sekunden zur Datenbank, vorher heisst es „Connection refused“
+          for _ in $(seq 1 60); do pg_isready -q && break; sleep 1; done
           # zuerst alles lesen: ein kaputter Dump fällt auf, bevor etwas geändert ist
           echo 'DROP OWNED BY CURRENT_USER;' > /tmp/restore.sql
           pg_restore --no-owner --no-privileges -f - "$src" >> /tmp/restore.sql
