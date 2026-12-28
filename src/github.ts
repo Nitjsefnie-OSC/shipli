@@ -108,6 +108,18 @@ export async function listRepos(app: GithubApp): Promise<Repo[]> {
   return repos.sort((a, b) => a.fullName.localeCompare(b.fullName));
 }
 
+/** Namen aller Branches; repo: "owner/name". Mehr als 1000 liefert es nicht, dann tippt der User den Namen ein. */
+export async function listBranches(app: GithubApp, repo: string): Promise<string[]> {
+  const token = await installationToken(app);
+  const names: string[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = await gh<{ name: string }[]>(`/repos/${repo}/branches?per_page=100&page=${page}`, { auth: `Bearer ${token}` });
+    names.push(...r.map((b) => b.name));
+    if (r.length < 100) return names;
+  }
+  throw new Error('Das Repo hat zu viele Branches für eine Liste');
+}
+
 /** Speichert die Installation, nachdem GitHub bestätigt hat, dass sie zur App dieses Users gehört. */
 export async function linkInstallation(userId: number, installationId: number): Promise<void> {
   const app = await githubApp(userId);

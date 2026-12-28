@@ -1,9 +1,7 @@
 import { after } from 'next/server';
 import { githubAppById, signedBody } from '../../../../src/github.ts';
-import { startDeploysForPush } from '../../../../src/projects.ts';
+import { startDeploysForPush, type Push } from '../../../../src/projects.ts';
 import { sql } from '../../../../src/db.ts';
-
-type Push = { ref: string; after: string; deleted?: boolean; repository: { full_name: string; default_branch: string } };
 
 export async function POST(req: Request) {
   // jede App eines Users hat ihr eigenes Webhook-Secret; GitHub nennt die App im Header
@@ -19,13 +17,10 @@ export async function POST(req: Request) {
     await sql`UPDATE github_apps SET installation_id = NULL WHERE app_id = ${app.app_id}`;
   }
   if (event === 'push') {
-    const push = payload as Push;
-    // nur der Standard-Branch wird deployt; gelöschte und andere Branches ignorieren
-    if (!push.deleted && push.ref === `refs/heads/${push.repository.default_branch}`) {
-      const started = await startDeploysForPush(app.user_id, push.repository.full_name, push.after);
-      after(() => Promise.all(started.map((d) => d.run())).then(() => {}));
-      return Response.json({ deployments: started.map((d) => d.id) }, { status: 202 });
-    }
+    // welcher Branch zählt, hängt am Projekt
+    const started = await startDeploysForPush(app.user_id, payload as Push);
+    after(() => Promise.all(started.map((d) => d.run())).then(() => {}));
+    return Response.json({ deployments: started.map((d) => d.id) }, { status: 202 });
   }
   return new Response(null, { status: 204 });
 }

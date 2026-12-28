@@ -37,6 +37,8 @@ const config = {
 
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/; // kein "--", damit "<projekt>--<user>" eindeutig bleibt
 const REPO = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
+/** "owner/name" aus der Adresse, undefined wenn sie keine von GitHub ist. */
+export const repoName = (repo: string) => repo.match(REPO)?.slice(1).join('/');
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // diese Namen setzt Shipli selbst im Build- oder App-Container
 const RESERVED_ENV = new Set(['PORT', 'REPO', 'SHA', 'RAILPACK_VERSION', 'SHIPLI_ENV_KEYS', 'SHIPLI_GIT_TOKEN', 'BUILDKITD_FLAGS', 'SHIPLI_DOCKERFILE', 'SHIPLI_BUILD_ARGS', 'SHIPLI_BUILD_END']);
@@ -50,7 +52,8 @@ export type DeployInput = {
   user: string;
   project: string;
   repo: string;
-  sha?: string; // vom Webhook; sonst der aktuelle Stand des Standard-Branch
+  sha?: string; // vom Webhook; sonst der aktuelle Stand des Branches
+  branch?: string; // ohne: Standard-Branch
   digest?: string; // fertiges Image dieses Commits starten statt neu bauen (Zurückrollen)
   gitToken?: string; // Installation-Token der GitHub App, für private Repos
   env?: Record<string, string>;
@@ -75,6 +78,14 @@ export function validateBuild(b: Build): void {
     if (v.length > 200 || !REPO_PATH.test(v) || v.split('/').includes('..')) throw new Error(`${what} "${v}": Pfad im Repo, z. B. Dockerfile oder apps/web`);
   }
   if (b.target && (b.target.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(b.target))) throw new Error(`Stage "${b.target}": nur Buchstaben, Ziffern, . _ -`);
+}
+
+/** Die Regeln von git check-ref-format --branch. Der Name kommt vom User und steht in einer URL an GitHub, nie in einer Shell. */
+export function validateBranch(v: string): void {
+  const bad = !v.isWellFormed() || Buffer.byteLength(v) > 244 // so viel nimmt GitHub an
+    || /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\.$/.test(v) || v === '@' || v === 'HEAD' || v.startsWith('-')
+    || v.split('/').some((part) => !part || part.startsWith('.') || part.endsWith('.lock'));
+  if (bad) throw new Error(`Branch "${v.slice(0, 100)}": kein gültiger Name, z. B. main oder release/1.0`);
 }
 
 export function validateName(what: string, v: string): void {
@@ -103,12 +114,13 @@ export function validateVolumePath(path: string): void {
   if (hit) throw new Error(`Pfad "${path}" geht nicht, ${hit === '/app' ? 'dort liegt der Code der App. Nimm z. B. /app/data' : `${hit} braucht der Container selbst`}`);
 }
 
-export function validate({ user, project, repo, env = {}, build, replicas = 1, volume }: Omit<DeployInput, 'limits'>): void {
+export function validate({ user, project, repo, branch, env = {}, build, replicas = 1, volume }: Omit<DeployInput, 'limits'>): void {
   validateName('User', user);
   if (replicas !== 1 && replicas !== 2) throw new Error('Betriebsart: einzeln oder Cluster');
   if (replicas > 1 && volume) throw new Error('Ein dauerhafter Ordner hängt nur an einem Pod, im Cluster-Modus geht das nicht');
   validateName('Projekt', project);
   if (repo.length > 200 || !REPO.test(repo)) throw new Error(`Repo "${repo}": nur https://github.com/<owner>/<repo>`);
+  if (branch !== undefined) validateBranch(branch);
   Object.keys(env).forEach(validateEnvKey);
   if (build) validateBuild(build);
 }
@@ -444,13 +456,31 @@ export function appManifests(input: DeployInput, sha: string, digest?: string, s
   ] as KubernetesObject[];
 }
 
-export async function headSha(repo: string, token?: string): Promise<string> {
+function fetchRepo(repo: string, path: string, accept: string, token?: string): Promise<Response> {
   const [, owner, name] = repo.match(REPO)!;
-  const res = await fetch(`https://api.github.com/repos/${owner}/${name}/commits/HEAD`, {
-    headers: { Accept: 'application/vnd.github.sha', 'User-Agent': 'shipli', ...(token && { Authorization: `Bearer ${token}` }) },
+  return fetch(`https://api.github.com/repos/${owner}/${name}${path}`, {
+    headers: { Accept: accept, 'User-Agent': 'shipli', ...(token && { Authorization: `Bearer ${token}` }) },
     signal: AbortSignal.timeout(15_000),
   });
+}
+
+/** Wie der Standard-Branch jetzt heisst, nur zum Anzeigen; undefined, wenn GitHub ihn nicht nennt. */
+export async function defaultBranch(repo: string, token?: string): Promise<string | undefined> {
+  try {
+    const res = await fetchRepo(repo, '', 'application/vnd.github+json', token);
+    return res.ok ? (await res.json() as { default_branch?: string }).default_branch : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Neuester Commit des Branches, ohne branch der des Standard-Branches. */
+export async function headSha(repo: string, branch?: string, token?: string): Promise<string> {
+  // heads/ davor: sonst gewänne ein gleichnamiger Tag. Ganz kodiert: bei release/status wäre /status sonst eine andere Adresse
+  const res = await fetchRepo(repo, `/commits/${branch === undefined ? 'HEAD' : encodeURIComponent(`heads/${branch}`)}`, 'application/vnd.github.sha', token);
   const sha = (await res.text()).trim();
+  // 404 heisst: das Repo fehlt oder ist privat
+  if (branch !== undefined && res.status === 422) throw new Error(`Branch "${branch}" gibt es in ${repo.replace('https://github.com/', '')} nicht. Unter „Build“ einen anderen wählen.`);
   if (!res.ok || !/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Repo ${repo} nicht gefunden (privat? dann GitHub verbinden)`);
   return sha;
 }
@@ -690,10 +720,11 @@ export async function deploy(input: DeployInput, out: NodeJS.WritableStream = pr
   validate(input);
   const kc = new KubeConfig();
   kc.loadFromDefault();
-  const sha = input.sha ?? (await headSha(input.repo, input.gitToken));
+  const sha = input.sha ?? (await headSha(input.repo, input.branch, input.gitToken));
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Ungültiger Commit ${sha}`);
   const started = Date.now();
-  out.write(`${STEP}Commit ${sha.slice(0, 7)} von ${input.repo.replace('https://github.com/', '')}\n`);
+  const from = input.repo.replace('https://github.com/', '');
+  out.write(input.branch === undefined ? `${STEP}Commit ${sha.slice(0, 7)} von ${from}\n` : `${STEP}Commit ${sha.slice(0, 7)} von ${from}, Branch ${input.branch}\n`);
 
   const digest = input.digest ?? (await build(kc, input, sha, out));
   out.write(input.digest ? `${STEP}Zurück auf das frühere Image, App starten\n` : `\n${STEP}Image gebaut, App starten\n`);

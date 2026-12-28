@@ -3,6 +3,7 @@ import { listProjects } from '../src/projects.ts';
 import { createProjectAction } from './actions.ts';
 import { requireUser } from './session.ts';
 import { ErrorBox } from './error-box.tsx';
+import { BranchField, RepoFields } from './branch-field.tsx';
 import { Status } from './status.tsx';
 import { PageHead } from './page-head.tsx';
 import { GithubIcon } from './github-icon.tsx';
@@ -36,7 +37,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
               {/* Name als Link über die ganze Karte, die App-Adresse liegt darüber (Link in Link ist in HTML verboten) */}
               <div className="card tile relative flex h-full flex-col gap-3 p-5">
                 <a href={`/projects/${p.id}`} className="font-display text-xl font-extrabold after:absolute after:inset-0 after:rounded-[20px]">{p.name}</a>
-                <span className="truncate text-sm text-muted">{p.repo.replace('https://github.com/', '')}</span>
+                <span className="truncate text-sm text-muted">{p.repo.replace('https://github.com/', '')}{p.branch && ` · ${p.branch}`}</span>
                 {p.live && (
                   <a href={p.live} target="_blank" rel="noopener" className="link relative z-10 max-w-full self-start truncate text-sm font-semibold">
                     {p.live.replace(/^https?:\/\//, '')} ↗
@@ -55,14 +56,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
         <form action={createProjectAction} className="flex flex-wrap items-end gap-3">
           <label className="field min-w-44 flex-1"><span>Name</span><input name="name" placeholder={t('Meine Seite')} required /></label>
           {repos.length > 0 ? (
-            <label className="field min-w-56 flex-[2]"><span>Repo</span>
-              <select name="repo" required>
-                {repos.map((r) => <option key={r.url} value={r.url}>{r.fullName}{r.private ? t(' (privat)') : ''}</option>)}
-              </select>
-            </label>
-          ) : (
+            <RepoFields repos={repos.map(({ url, fullName, private: isPrivate }) => ({ url, fullName, private: isPrivate }))} />
+          ) : <>
             <label className="field min-w-56 flex-[2]"><span>{t('Öffentliches GitHub-Repo')}</span><input name="repo" type="url" placeholder="https://github.com/user/repo" required /></label>
-          )}
+            <BranchField repo="" connected={false} />
+          </>}
           <label className="field w-48"><span>{t('Betriebsart')}</span>
             <select name="mode" defaultValue="single">
               <option value="single">{t('Einzeln (1 Kopie)')}</option>
@@ -82,7 +80,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
             <span>{t('Deine App')} <a className="link" href={app.html_url}>{app.slug}</a> {t('ist erstellt, aber noch auf keinem Repo installiert.')}</span>
           </>}
           {app?.installation_id && <>
-            <span className="inline-flex items-center gap-2"><GithubIcon /> {t('Verbunden über')} <a className="link" href={app.html_url}>{app.slug}</a>{t('. Nach jedem Push auf den Hauptbranch deployt Shipli neu.')}</span>
+            <span className="inline-flex items-center gap-2"><GithubIcon /> {t('Verbunden über')} <a className="link" href={app.html_url}>{app.slug}</a>{t('. Nach jedem Push auf den Branch des Projekts deployt Shipli neu.')}</span>
             <a className="btn btn-sm" href="/api/github/install">{t('Repos freigeben')}</a>
           </>}
         </div>

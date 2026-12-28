@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import type { TransactionSql } from 'postgres';
 import { sql } from './db.ts';
-import { deploy, FAIL, STEP, hasImage, imageBytes, removeApp, removeNamespace, scaleApp, hideAppUrl, toName, validate, validateBuild, validateEnvKey, validateVolumePath, type Build, type DeployInput } from './deploy.ts';
+import { defaultBranch, deploy, FAIL, STEP, hasImage, imageBytes, removeApp, removeNamespace, scaleApp, hideAppUrl, toName, validate, validateBranch, validateBuild, validateEnvKey, validateVolumePath, type Build, type DeployInput } from './deploy.ts';
 import { githubApp, installationToken } from './github.ts';
 import { envAt, seal, unseal } from './crypt.ts';
 import { deleteDomainObjects, listDomains } from './domains.ts';
@@ -12,13 +12,14 @@ import { mailFailedDeploy } from './alarm.ts';
 
 // Jede Abfrage filtert nach user_id: das ist die Grenze zwischen den Usern (bei Kubero fehlte genau das)
 
-export type Project = { id: number; name: string; repo: string; status: string | null; url: string | null; stopped: boolean };
-export type Deployment = { id: number; status: 'building' | 'done' | 'failed'; sha: string | null; url: string | null; log: string; created_at: Date };
+/** branch: null heisst Standard-Branch des Repos */
+export type Project = { id: number; name: string; repo: string; branch: string | null; status: string | null; url: string | null; stopped: boolean };
+export type Deployment = { id: number; status: 'building' | 'done' | 'failed'; sha: string | null; branch: string | null; url: string | null; log: string; created_at: Date };
 
 /** live: Adresse zum Öffnen, die Hauptdomain wenn sie ein Zertifikat hat, sonst die Shipli-Adresse; nur wenn je ein Deploy klappte. */
 export async function listProjects(userId: number): Promise<(Project & { live: string | null; deployment_id: number | null })[]> {
   return sql<(Project & { live: string | null; deployment_id: number | null })[]>`
-    SELECT p.id, p.name, p.repo, p.stopped, d.status, d.url, d.id AS deployment_id,
+    SELECT p.id, p.name, p.repo, p.branch, p.stopped, d.status, d.url, d.id AS deployment_id,
       CASE WHEN ok.url IS NOT NULL THEN coalesce('https://' || dom.name, CASE WHEN ${!hideAppUrl()} THEN ok.url END) END AS live
     FROM projects p
     LEFT JOIN LATERAL (SELECT id, status, url FROM deployments WHERE project_id = p.id ORDER BY id DESC LIMIT 1) d ON true
@@ -36,23 +37,31 @@ type ProjectDetails = Project & { google_verification: string | null; volume_pat
 export async function getProject(userId: number, projectId: number): Promise<ProjectDetails | undefined> {
   if (!isId(projectId)) return undefined;
   const [p] = await sql<ProjectDetails[]>`
-    SELECT p.id, p.name, p.repo, p.google_verification, p.volume_path, p.volume_mib, p.dockerfile, p.docker_context, p.docker_target, p.replicas, p.stopped, d.status, d.url FROM projects p
+    SELECT p.id, p.name, p.repo, p.branch, p.google_verification, p.volume_path, p.volume_mib, p.dockerfile, p.docker_context, p.docker_target, p.replicas, p.stopped, d.status, d.url FROM projects p
     LEFT JOIN LATERAL (SELECT status, url FROM deployments WHERE project_id = p.id AND status = 'done' ORDER BY id DESC LIMIT 1) d ON true
     WHERE p.id = ${projectId} AND p.user_id = ${userId}`;
   return p;
 }
 
-export async function createProject(user: User, name: string, repo: string, replicas = 1): Promise<number> {
+/** Eingabe des Users; leer heisst Standard-Branch. */
+function toBranch(v: string | null | undefined): string | null {
+  const branch = v?.trim() || null;
+  if (branch !== null) validateBranch(branch);
+  return branch;
+}
+
+export async function createProject(user: User, name: string, repo: string, replicas = 1, branchName?: string | null): Promise<number> {
   repo = repo.trim().replace(/\.git$|\/$/, '');
   name = toName(name);
   validate({ user: user.name, project: name, repo, replicas });
+  const branch = toBranch(branchName);
   try {
     return await sql.begin(async (tx) => {
       // FOR UPDATE: zwei gleichzeitige Anfragen können die Grenze nicht gemeinsam überschreiten
       const [u] = await tx<{ max: number; n: number }[]>`
         SELECT max_projects AS max, (SELECT count(*)::int FROM projects WHERE user_id = ${user.id}) AS n FROM users WHERE id = ${user.id} FOR UPDATE`;
       if (u && u.n >= u.max) throw new Error(`Du hast schon ${u.n} von ${u.max} Projekten. Lösche eines oder frag den Admin nach mehr.`);
-      const [p] = await tx<{ id: number }[]>`INSERT INTO projects (user_id, name, repo, replicas) VALUES (${user.id}, ${name}, ${repo}, ${replicas}) RETURNING id`;
+      const [p] = await tx<{ id: number }[]>`INSERT INTO projects (user_id, name, repo, replicas, branch) VALUES (${user.id}, ${name}, ${repo}, ${replicas}, ${branch}) RETURNING id`;
       return p.id;
     });
   } catch (err) {
@@ -163,14 +172,14 @@ async function removeAccount(user: User, check?: (tx: TransactionSql) => Promise
 
 export async function listDeployments(userId: number, projectId: number): Promise<Omit<Deployment, 'log'>[]> {
   return sql<Omit<Deployment, 'log'>[]>`
-    SELECT d.id, d.status, d.sha, d.url, d.created_at FROM deployments d JOIN projects p ON p.id = d.project_id
+    SELECT d.id, d.status, d.sha, d.branch, d.url, d.created_at FROM deployments d JOIN projects p ON p.id = d.project_id
     WHERE d.project_id = ${projectId} AND p.user_id = ${userId} ORDER BY d.id DESC LIMIT 20`;
 }
 
 export async function getDeployment(userId: number, deploymentId: number): Promise<Deployment | undefined> {
   if (!isId(deploymentId)) return undefined;
   const [d] = await sql<Deployment[]>`
-    SELECT d.id, d.status, d.sha, d.url, d.log, d.created_at FROM deployments d JOIN projects p ON p.id = d.project_id
+    SELECT d.id, d.status, d.sha, d.branch, d.url, d.log, d.created_at FROM deployments d JOIN projects p ON p.id = d.project_id
     WHERE d.id = ${deploymentId} AND p.user_id = ${userId}`;
   return d && { ...d, url: hideAppUrl() ? null : d.url };
 }
@@ -212,23 +221,37 @@ async function waitForTurn(id: number, out: Writable): Promise<void> {
   }
 }
 
-/** Legt den Deploy an und gibt eine Funktion zurück, die ihn ausführt (für after()). digest: dieses Image statt eines neuen Builds. */
-export async function startDeploy(user: User, projectId: number, sha?: string, digest?: string): Promise<{ id: number; run: () => Promise<void> }> {
+/**
+ * Legt den Deploy an und gibt eine Funktion zurück, die ihn ausführt (für after()). digest: dieses Image statt eines neuen Builds.
+ * from.branch: Branch von sha, sofern bekannt. from.setting: was projects.branch war, als sha dazu passte; gilt inzwischen
+ * ein anderer Branch, startet nichts (vom Standard-Branch auf dessen Namen ist kein Wechsel).
+ */
+export async function startDeploy(user: User, projectId: number, sha?: string, digest?: string, from?: { branch: string | null; setting?: string | null }): Promise<{ id: number; run: () => Promise<void> }> {
   const project = await getProject(user.id, projectId);
   if (!project) throw new Error('Projekt nicht gefunden');
   if (await isSuspended(user.id)) throw new Error('Das Konto ist gesperrt');
   if (!digest) await checkStorage(user.id);
   await failStaleDeploys();
   let id: number;
+  let setting: string | null; // projects.branch, mit dem dieser Deploy baut
+  let branch: string | null;
   try {
-    [{ id }] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id) VALUES (${projectId}) RETURNING id`;
+    [id, setting, branch] = await sql.begin(async (tx) => {
+      // FOR UPDATE: ein Wechsel des Branches (setBranch) kommt ganz davor oder ganz danach
+      const [p] = await tx<{ branch: string | null }[]>`SELECT branch FROM projects WHERE id = ${projectId} AND user_id = ${user.id} FOR UPDATE`;
+      if (!p) throw new Error('Projekt nicht gefunden');
+      if (from?.setting !== undefined && from.setting !== p.branch && from.branch !== p.branch) throw Object.assign(new Error('Das Projekt hat inzwischen einen anderen Branch'), { otherBranch: true });
+      const name = from ? from.branch : p.branch;
+      const [d] = await tx<{ id: number }[]>`INSERT INTO deployments (project_id, branch) VALUES (${projectId}, ${name}) RETURNING id`;
+      // von Hand gestartet: nimmt den neuesten Commit, ein gemerkter Push ist darin schon enthalten. Zurückgerollt: der
+      // gemerkte Push höbe das gleich wieder auf
+      if (!sha || digest) await tx`UPDATE projects SET pending_sha = NULL, pending_branch = NULL WHERE id = ${projectId}`;
+      return [d.id, p.branch, name] as const;
+    });
   } catch (err) {
     if ((err as { code?: string }).code === '23505') throw Object.assign(new Error('Es läuft schon ein Build'), { building: true });
     throw err;
   }
-  // von Hand gestartet: nimmt den neuesten Commit, ein gemerkter Push ist darin schon enthalten. Zurückgerollt: der
-  // gemerkte Push höbe das gleich wieder auf
-  if (!sha || digest) await sql`UPDATE projects SET pending_sha = NULL WHERE id = ${projectId}`;
   const volume = project.volume_path && project.volume_mib ? { path: project.volume_path, mib: project.volume_mib } : undefined;
   const db = await getDatabase(user.id, projectId);
   const build: Build = project.dockerfile
@@ -240,23 +263,26 @@ export async function startDeploy(user: User, projectId: number, sha?: string, d
     run: async () => {
       // nur warnen: die bisherige Policy gilt weiter, daran soll kein Deploy scheitern
       if (db) await refreshDbPolicy(user.name, project.name, db, project.replicas).catch((err) => console.warn(`Policy der Datenbank ${user.name}/${project.name}: ${(err as Error).message}`));
-      const built = await runDeploy(id, user.id, { user: user.name, project: project.name, repo: project.repo, sha, digest, volume, build, replicas: project.replicas, database });
+      const built = await runDeploy(id, user.id, { user: user.name, project: project.name, repo: project.repo, branch: branch ?? undefined, sha, digest, volume, build, replicas: project.replicas, database }, setting);
       const next = await startPending(projectId, built).catch((err) => console.warn(`Gemerkter Push für Projekt ${projectId}: ${(err as Error).message}`));
       if (next) await next.run();
     },
   };
 }
 
-/** Startet das Image eines früheren Deploys. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind. */
+/**
+ * Startet das Image eines früheren Deploys. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind. Kam er von einem
+ * anderen Branch, geht das auch (die Liste zeigt ihn an); das Projekt behält seinen, der nächste Push deployt wieder von dort.
+ */
 export async function startRollback(user: User, projectId: number, deploymentId: number): Promise<Started> {
-  const [d] = isId(projectId) && isId(deploymentId) ? await sql<{ name: string; sha: string; digest: string | null }[]>`
-    SELECT p.name, d.sha, d.digest FROM deployments d JOIN projects p ON p.id = d.project_id
+  const [d] = isId(projectId) && isId(deploymentId) ? await sql<{ name: string; sha: string; digest: string | null; branch: string | null }[]>`
+    SELECT p.name, d.sha, d.digest, d.branch FROM deployments d JOIN projects p ON p.id = d.project_id
     WHERE d.id = ${deploymentId} AND p.id = ${projectId} AND p.user_id = ${user.id} AND d.status = 'done'` : [];
   if (!d) throw new Error('Deploy nicht gefunden');
   if (!d.digest || !(await hasImage(user.name, d.name, d.sha, d.digest))) {
     throw new Error(`Das Image von Deploy #${deploymentId} gibt es nicht mehr. Mach den Commit auf GitHub rückgängig, dann baut Shipli den alten Stand neu.`);
   }
-  return startDeploy(user, projectId, d.sha, d.digest);
+  return startDeploy(user, projectId, d.sha, d.digest, { branch: d.branch });
 }
 
 /** Deploys, auf die startRollback jetzt zurückkann; ohne den, der gerade läuft. */
@@ -286,25 +312,33 @@ type Started = Awaited<ReturnType<typeof startDeploy>>;
 /**
  * Startet den Commit, dessen Push während eines Builds kam (projects.pending_sha). Wer ihn aus der Zeile nimmt, startet
  * ihn, auch bei zwei Replikas also nur einmal. built: der eben gebaute Commit, nochmals bauen brächte nichts.
+ * pending_sha gehört immer zum Branch in derselben Zeile: deployPushed merkt sich nur, was dazu passt, setBranch leert es.
  */
 export async function startPending(projectId: number, built?: string): Promise<Started | undefined> {
-  const [p] = await sql<(User & { sha: string; stopped: boolean })[]>`
-    UPDATE projects p SET pending_sha = NULL
-    FROM (SELECT id, pending_sha FROM projects WHERE id = ${projectId} AND pending_sha IS NOT NULL FOR UPDATE) alt, users u
+  const [p] = await sql<(User & { sha: string; branch: string | null; setting: string | null; stopped: boolean })[]>`
+    UPDATE projects p SET pending_sha = NULL, pending_branch = NULL
+    FROM (SELECT id, pending_sha, pending_branch FROM projects WHERE id = ${projectId} AND pending_sha IS NOT NULL FOR UPDATE) alt, users u
     WHERE p.id = alt.id AND u.id = p.user_id AND NOT EXISTS (SELECT 1 FROM deployments WHERE project_id = p.id AND status = 'building')
-    RETURNING u.id, u.email, u.name, alt.pending_sha AS sha, p.stopped`;
+    RETURNING u.id, u.email, u.name, alt.pending_sha AS sha, alt.pending_branch AS branch, p.branch AS setting, p.stopped`;
   if (!p || p.stopped || p.sha === built) return undefined;
-  const { sha, stopped: _, ...user } = p;
-  return deployPushed(user, projectId, sha);
+  const { sha, branch, setting, stopped: _, ...user } = p;
+  // gemerkt von einem Shipli vor den Branches (Update während des Builds): das kannte nur den Standard-Branch
+  if (setting !== null && setting !== branch) return undefined;
+  return deployPushed(user, projectId, sha, { branch, setting });
 }
 
-/** Deploy für einen Push; läuft schon ein Build, merkt sich das Projekt den Commit und baut ihn danach. */
-async function deployPushed(user: User, projectId: number, sha: string): Promise<Started | undefined> {
+/**
+ * Deploy für einen Push; läuft schon ein Build, merkt sich das Projekt den Commit und baut ihn danach. from.setting: der
+ * Branch des Projekts, zu dem der Push passte; wurde er inzwischen gewechselt, geschieht nichts.
+ */
+async function deployPushed(user: User, projectId: number, sha: string, from: { branch: string | null; setting: string | null }): Promise<Started | undefined> {
   try {
-    return await startDeploy(user, projectId, sha);
+    return await startDeploy(user, projectId, sha, undefined, from);
   } catch (err) {
+    if ((err as { otherBranch?: boolean }).otherBranch) return undefined;
     if (!(err as { building?: boolean }).building) throw err;
-    await sql`UPDATE projects SET pending_sha = ${sha} WHERE id = ${projectId}`;
+    await sql`UPDATE projects SET pending_sha = ${sha}, pending_branch = ${from.branch}
+      WHERE id = ${projectId} AND (branch IS NOT DISTINCT FROM ${from.setting} OR branch = ${from.branch})`;
     // endete der Build genau dazwischen, hat er den Commit nicht mehr gesehen
     return startPending(projectId);
   }
@@ -320,15 +354,25 @@ export async function resumePending(): Promise<void> {
   }
 }
 
-/** Push-Webhook: alle Projekte des Users (dem die App gehört) mit diesem Repo neu deployen, ausser gestoppte. */
-export async function startDeploysForPush(userId: number, repoFullName: string, sha: string) {
-  const rows = await sql<(User & { project_id: number })[]>`
-    SELECT u.id, u.email, u.name, p.id AS project_id FROM projects p JOIN users u ON u.id = p.user_id
-    WHERE u.id = ${userId} AND lower(p.repo) = lower(${'https://github.com/' + repoFullName}) AND NOT p.stopped AND u.suspended_at IS NULL`;
+/** Was Shipli aus dem push-Webhook von GitHub liest. */
+export type Push = { ref: string; after: string; deleted?: boolean; repository: { full_name: string; default_branch: string } };
+
+/**
+ * Push-Webhook: alle Projekte des Users (dem die App gehört) mit diesem Repo und diesem Branch neu deployen, ausser
+ * gestoppte. Pro Projekt verglichen, weil zwei dasselbe Repo mit verschiedenen Branches nutzen können.
+ */
+export async function startDeploysForPush(userId: number, { ref, after: sha, deleted, repository }: Push) {
+  // Tags heissen refs/tags/…
+  if (deleted || !ref.startsWith('refs/heads/')) return [];
+  const branch = ref.slice('refs/heads/'.length);
+  const rows = await sql<(User & { project_id: number; setting: string | null })[]>`
+    SELECT u.id, u.email, u.name, p.id AS project_id, p.branch AS setting FROM projects p JOIN users u ON u.id = p.user_id
+    WHERE u.id = ${userId} AND lower(p.repo) = lower(${'https://github.com/' + repository.full_name})
+      AND coalesce(p.branch, ${repository.default_branch}) = ${branch} AND NOT p.stopped AND u.suspended_at IS NULL`;
   const started = [];
-  for (const { project_id, ...user } of rows) {
+  for (const { project_id, setting, ...user } of rows) {
     try {
-      const d = await deployPushed(user, project_id, sha);
+      const d = await deployPushed(user, project_id, sha, { branch, setting });
       if (d) started.push(d);
     } catch (err) {
       console.warn(`Push-Deploy für Projekt ${project_id} übersprungen: ${(err as Error).message}`);
@@ -378,6 +422,18 @@ export async function setBuild(userId: number, projectId: number, build: Build):
   if (!p) throw new Error('Projekt nicht gefunden');
 }
 
+/**
+ * Branch wechseln, leer = Standard-Branch; gilt ab dem nächsten Deploy. Ein Push, der auf das Ende eines Builds wartet, war
+ * auf dem alten und fällt weg, ausser der neue heisst gleich (vom Standard-Branch auf main). Was gerade vom alten baut, geht nicht mehr live (runDeploy).
+ */
+export async function setBranch(userId: number, projectId: number, branchName: string | null): Promise<void> {
+  const branch = toBranch(branchName);
+  // derselbe nochmals gespeichert: nichts ändern, sonst ginge ein gemerkter Push verloren
+  if (isId(projectId)) await sql`UPDATE projects SET branch = ${branch}, pending_sha = CASE WHEN pending_branch = ${branch} THEN pending_sha END
+    WHERE id = ${projectId} AND user_id = ${userId} AND branch IS DISTINCT FROM ${branch}`;
+  if (!(await getProject(userId, projectId))) throw new Error('Projekt nicht gefunden');
+}
+
 export async function listEnvKeys(userId: number, projectId: number): Promise<string[]> {
   const rows = await sql<{ key: string }[]>`
     SELECT e.key FROM project_env e JOIN projects p ON p.id = e.project_id
@@ -408,8 +464,8 @@ export async function unsetEnv(userId: number, projectId: number, key: string): 
   await sql`DELETE FROM project_env e USING projects p WHERE p.id = e.project_id AND p.user_id = ${userId} AND e.project_id = ${projectId} AND e.key = ${key}`;
 }
 
-/** Gibt den gebauten Commit zurück, bei einem Fehler nichts. */
-async function runDeploy(id: number, userId: number, input: Omit<DeployInput, 'limits'>): Promise<string | undefined> {
+/** Gibt den gebauten Commit zurück, bei einem Fehler nichts. setting: projects.branch beim Start, null = Standard-Branch. */
+async function runDeploy(id: number, userId: number, input: Omit<DeployInput, 'limits'>, setting: string | null): Promise<string | undefined> {
   let pending = '';
   let chain = Promise.resolve();
   const flush = () => {
@@ -422,32 +478,46 @@ async function runDeploy(id: number, userId: number, input: Omit<DeployInput, 'l
   const out = new Writable({ write(chunk, _enc, cb) { pending += chunk.toString(); cb(); } });
   const timer = setInterval(flush, 1000);
   const beat = setInterval(() => void sql`UPDATE deployments SET alive_at = now() WHERE id = ${id}`.catch(() => {}), 20_000);
+  // war die Datenbank länger weg, gilt der Deploy als abgebrochen, und das Projekt kann schon gelöscht sein
+  const stillWanted = async () => {
+    const [p] = await sql<{ branch: string | null }[]>`SELECT p.branch FROM deployments d JOIN projects p ON p.id = d.project_id WHERE d.id = ${id} AND d.status = 'building'`;
+    if (!p) throw new Error('Der Deploy wurde inzwischen abgebrochen');
+    // Zurückrollen hängt nicht am Branch
+    if (!input.digest && p.branch !== setting && p.branch !== input.branch) throw new Error('Das Projekt wurde inzwischen auf einen anderen Branch umgestellt, darum geht dieser Stand nicht live. Einfach neu deployen.');
+  };
   let result: { status: 'done' | 'failed'; sha?: string; url?: string; digest?: string };
   let room: Awaited<ReturnType<typeof registryRoom>> | undefined;
   let uploaded = 0;
   try {
     // vor den Variablen und dem Git-Token (1 h gültig), damit beide beim Start aktuell sind
     if (!input.digest) await waitForTurn(id, out);
+    // das Warten kann lange dauern, für einen alten Branch gar nicht erst bauen
+    await stillWanted();
     if (await isSuspended(userId)) throw new Error('Das Konto ist gesperrt');
     const env = await sql<{ project_id: number; key: string; value: string }[]>`SELECT e.project_id, e.key, e.value FROM project_env e JOIN projects p ON p.id = e.project_id
       WHERE p.user_id = ${userId} AND p.name = ${input.project}`;
     // Zurückrollen baut nichts: es braucht weder GitHub noch Platz in zot
     const app = input.digest ? undefined : await githubApp(userId);
+    const gitToken = app?.installation_id ? await installationToken(app) : undefined;
+    if (!input.sha && input.branch === undefined) {
+      // Standard-Branch von Hand: den Namen nur für Liste und Log; ohne ihn nimmt deploy HEAD
+      const name = await defaultBranch(input.repo, gitToken);
+      if (name) {
+        input = { ...input, branch: name };
+        await sql`UPDATE deployments SET branch = ${name} WHERE id = ${id}`;
+      }
+    }
     if (!input.digest) room = await registryRoom(userId, input.user);
     result = {
       status: 'done',
       ...(await deploy({
         ...input,
         env: Object.fromEntries(env.map((e) => [e.key, unseal(e.value, envAt(e.project_id, e.key))])),
-        gitToken: app?.installation_id ? await installationToken(app) : undefined,
+        gitToken,
         limits: await getLimits(userId),
         uploadLimit: room?.left,
         onUpload: (bytes) => { uploaded = bytes; },
-        // war die Datenbank länger weg, gilt der Deploy als abgebrochen, und das Projekt kann schon gelöscht sein
-        beforeRollout: async () => {
-          const [d] = await sql`SELECT 1 FROM deployments WHERE id = ${id} AND status = 'building'`;
-          if (!d) throw new Error('Der Deploy wurde inzwischen abgebrochen');
-        },
+        beforeRollout: stillWanted,
       }, out)),
     };
   } catch (err) {

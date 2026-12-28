@@ -60,7 +60,7 @@ export const EN: Record<string, string> = {
   'Deine App': 'Your app',
   'ist erstellt, aber noch auf keinem Repo installiert.': 'has been created but is not installed on any repo yet.',
   'Verbunden über': 'Connected via',
-  '. Nach jedem Push auf den Hauptbranch deployt Shipli neu.': '. Shipli redeploys after every push to the default branch.',
+  '. Nach jedem Push auf den Branch des Projekts deployt Shipli neu.': '. Shipli redeploys after every push to the branch of the project.',
   'Repos freigeben': 'Choose repos',
   'noch nie deployt': 'never deployed',
   'baut …': 'building …',
@@ -275,8 +275,8 @@ export const EN: Record<string, string> = {
   'Noch keine Deployments.': 'No deployments yet.',
   'Zurückrollen': 'Roll back',
   'Auf Deploy #{0} zurückrollen': 'Roll back to deployment #{0}',
-  'Zurückrollen startet das Image von damals in Sekunden, ohne neuen Build. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind; was eine Migration an der Datenbank geändert hat, macht es nicht rückgängig. Der nächste Push deployt wieder normal.':
-    'Rolling back starts the image from back then within seconds, without a new build. Variables, folder and database stay as they are now; it does not undo what a migration changed in the database. The next push deploys normally again.',
+  'Zurückrollen startet das Image von damals in Sekunden, ohne neuen Build. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind; was eine Migration an der Datenbank geändert hat, macht es nicht rückgängig. Das geht auch auf den Stand eines anderen Branches: Der Branch des Projekts bleibt eingestellt, und sein nächster Push deployt wieder normal.':
+    'Rolling back starts the image from back then within seconds, without a new build. Variables, folder and database stay as they are now; it does not undo what a migration changed in the database. This also works for a version from another branch: the project keeps its branch, and the next push to it deploys normally again.',
   'Laufzeit-Log': 'Runtime log',
   'Letzte 200 Zeilen.': 'Last 200 lines.',
   'startet': 'starting',
@@ -378,6 +378,12 @@ export const EN: Record<string, string> = {
   'Railpack erkennt Sprache und Framework selbst. Mit Dockerfile baut Shipli genau dieses, die Umgebungsvariablen kommen als Build-Argumente (ARG) und Secrets hinein. Die App muss auf':
     'Railpack detects language and framework itself. With a Dockerfile, Shipli builds exactly that and passes the environment variables as build arguments (ARG) and secrets. The app has to listen on',
   '(3000) lauschen. Wirkt ab dem nächsten Deploy.': '(3000). Takes effect with the next deploy.',
+  'Standard-Branch': 'Default branch',
+  '{0} (gibt es nicht mehr)': '{0} (no longer exists)',
+  'Von diesem Branch baut Shipli, und nur Pushes darauf deployen. Leer oder „Standard-Branch“ folgt dem Standard-Branch des Repos. Wirkt ab dem nächsten Deploy; was gerade vom bisherigen Branch baut, geht nicht mehr live.':
+    'Shipli builds from this branch, and only pushes to it deploy. Empty or “Default branch” follows the default branch of the repo. Takes effect with the next deploy; whatever is still building from the previous branch does not go live.',
+  'Branch "{0}": kein gültiger Name, z. B. main oder release/1.0': 'Branch "{0}": not a valid name, e.g. main or release/1.0',
+  'Das Repo hat zu viele Branches für eine Liste': 'The repo has too many branches for a list',
   'Build-Art': 'Build type',
   'Kontext': 'Context',
   'Variable "{0}": nur Buchstaben, Ziffern und _, nicht mit einer Ziffer am Anfang': 'Variable "{0}": only letters, digits and _, not starting with a digit',
@@ -506,6 +512,10 @@ export const EN: Record<string, string> = {
   '{0} "{1}": nur a-z, 0-9 und einzelne Bindestriche, höchstens 20 Zeichen': '{0} "{1}": only a-z, 0-9 and single hyphens, at most 20 characters',
   'Repo "{0}": nur https://github.com/<owner>/<repo>': 'Repo "{0}": only https://github.com/<owner>/<repo>',
   'Repo {0} nicht gefunden (privat? dann GitHub verbinden)': 'Repo {0} not found (private? then connect GitHub)',
+  'Branch "{0}" gibt es in {1} nicht. Unter „Build“ einen anderen wählen.': 'Branch "{0}" does not exist in {1}. Choose another one under “Build”.',
+  'Das Projekt hat inzwischen einen anderen Branch': 'The project has a different branch by now',
+  'Das Projekt wurde inzwischen auf einen anderen Branch umgestellt, darum geht dieser Stand nicht live. Einfach neu deployen.':
+    'The project has been switched to another branch in the meantime, so this version does not go live. Just deploy again.',
   'Betriebsart: einzeln oder Cluster': 'Mode: single or cluster',
   'Es läuft noch ein Build, bitte warten bis er fertig ist': 'A build is still running, please wait until it has finished',
   'Es läuft schon ein Build': 'A build is already running',
@@ -573,6 +583,8 @@ export const EN: Record<string, string> = {
 
   // Schritte im Build-Log
   'Registry-Instanz {0} nicht erreichbar, sie holt das Image später nach': 'Registry instance {0} not reachable, it will fetch the image later',
+  // vor der Zeile ohne Branch, sonst passt die zuerst
+  'Commit {0} von {1}, Branch {2}': 'Commit {0} of {1}, branch {2}',
   'Commit {0} von {1}': 'Commit {0} of {1}',
   // bis Dezember 2026, steht noch in alten Logs
   'Code holen und Build planen': 'Fetching the code and planning the build',

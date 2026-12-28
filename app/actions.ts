@@ -8,7 +8,7 @@ import { isLang, pickLang, translator } from '../src/i18n.ts';
 import { acceptInvite, adminContacts, approveInviteRequest, changePassword, clientIp, createApiToken, createInvite, deleteSession, login, register, rejectInviteRequest, requestPasswordReset, resetPassword, revokeApiToken, setMails, setRegistration, unsubscribe } from '../src/auth.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
-import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBranch, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
 import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGoogleVerification, setPrimaryDomain, withWww } from '../src/domains.ts';
 import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
@@ -135,7 +135,7 @@ export async function createProjectAction(form: FormData) {
   const user = await requireUser();
   let id: number;
   try {
-    id = await createProject(user, field(form, 'name'), field(form, 'repo'), field(form, 'mode') === 'cluster' ? 2 : 1);
+    id = await createProject(user, field(form, 'name'), field(form, 'repo'), field(form, 'mode') === 'cluster' ? 2 : 1, field(form, 'branch'));
   } catch (err) {
     return withError('/', err);
   }
@@ -215,6 +215,17 @@ export async function setBuildAction(form: FormData) {
     return withError(`/projects/${projectId}`, err, 'build');
   }
   redirect(`/projects/${projectId}?saved=build#build`);
+}
+
+export async function setBranchAction(form: FormData) {
+  const user = await requireUser();
+  const projectId = Number(field(form, 'projectId'));
+  try {
+    await setBranch(user.id, projectId, field(form, 'branch'));
+  } catch (err) {
+    return withError(`/projects/${projectId}`, err, 'branch');
+  }
+  redirect(`/projects/${projectId}?saved=branch#branch`);
 }
 
 export async function removeVolumeAction(form: FormData) {

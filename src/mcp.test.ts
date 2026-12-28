@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { acceptInvite, createApiToken, createInvite, listApiTokens, revokeApiToken, userByApiToken, userBySession } from './auth.ts';
-import { createProject } from './projects.ts';
+import { createProject, getProject } from './projects.ts';
 import { cut, handleMcp, MAX_CHARS, RATE, untrusted } from './mcp.ts';
 import { sql } from './db.ts';
 
@@ -91,7 +91,7 @@ test('Genau diese Tools, kein Löschen', db, async () => {
   const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result;
   assert.deepEqual(tools.map((t: { name: string }) => t.name).sort(), [
     'add_domain', 'create_database', 'create_project', 'deploy', 'get_build_log', 'get_database_status', 'get_deploy_status', 'get_domain_status', 'get_runtime_log',
-    'list_deploys', 'list_projects', 'list_repos', 'rollback', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'start_project', 'stop_project', 'unset_env',
+    'list_deploys', 'list_projects', 'list_repos', 'rollback', 'set_branch', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'start_project', 'stop_project', 'unset_env',
   ]);
   assert.ok(!tools.some((t: { name: string; description: string }) => /delete|remove/i.test(t.name)));
 });
@@ -112,6 +112,7 @@ test('User A sieht und ändert keine Projekte von B', db, async () => {
     ['deploy', { project_id: bProject }],
     ['list_deploys', { project_id: bProject }],
     ['rollback', { project_id: bProject, deployment_id: bDeploy.id }],
+    ['set_branch', { project_id: bProject, branch: 'main' }],
     ['stop_project', { project_id: bProject }],
     ['start_project', { project_id: bProject }],
     ['add_domain', { project_id: bProject, domain: `m${suffix}.example.com` }],
@@ -193,6 +194,23 @@ test('Zurückrollen: die Liste zeigt, wohin es geht, und rollback startet genau 
     delete process.env.SHIPLI_REGISTRY_API;
     zot.close();
   }
+});
+
+test('Branch: beim Anlegen, zum Ändern und in den Ausgaben', db, async () => {
+  const { user, token } = await newUser('zweig');
+  const json = async (tool: string, args: object = {}) => JSON.parse((await call(token, tool, args)).text);
+  const { project_id } = await json('create_project', { name: 'app', repo: 'https://github.com/heroku/node-js-getting-started', branch: 'release/1.0' });
+  assert.equal((await json('list_projects'))[0].branch, 'release/1.0');
+  const { deployment_id } = await json('deploy', { project_id });
+  assert.equal((await json('get_deploy_status', { deployment_id, wait: false })).branch, 'release/1.0');
+  assert.equal((await json('list_deploys', { project_id }))[0].branch, 'release/1.0');
+  await sql`UPDATE deployments SET status = 'failed' WHERE id = ${deployment_id}`;
+  assert.deepEqual(await json('set_branch', { project_id, branch: 'dev' }), { project_id, branch: 'dev' });
+  const bad = await call(token, 'set_branch', { project_id, branch: 'a b' });
+  assert.ok(bad.error);
+  assert.match(bad.text, /^Branch "a b": not a valid name/);
+  assert.deepEqual(await json('set_branch', { project_id, branch: null }), { project_id, branch: null });
+  assert.equal((await getProject(user.id, project_id))!.branch, null);
 });
 
 test('Build-Log steht als fremder Inhalt im Block', db, async () => {

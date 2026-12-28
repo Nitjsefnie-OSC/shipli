@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { hideAppUrl, runtimeLog } from '../../../src/deploy.ts';
 import { getDeployment, getProject, listDeployments, listEnvKeys, rollbackTargets } from '../../../src/projects.ts';
-import { addDomainAction, createDatabaseAction, deleteDatabaseAction, deleteProjectAction, deployAction, googleAction, removeVolumeAction, rollbackAction, setBuildAction, setDatabaseEnvAction, setEnvAction, setVolumeAction, stopAction, unsetEnvAction } from '../../actions.ts';
+import { addDomainAction, createDatabaseAction, deleteDatabaseAction, deleteProjectAction, deployAction, googleAction, removeVolumeAction, rollbackAction, setBranchAction, setBuildAction, setDatabaseEnvAction, setEnvAction, setVolumeAction, stopAction, unsetEnvAction } from '../../actions.ts';
 import { databaseState, DB_MAX_MIB, DB_MIN_MIB, getDatabase, isReady } from '../../../src/databases.ts';
 import { requireUser } from '../../session.ts';
 import { ErrorBox } from '../../error-box.tsx';
@@ -12,6 +12,8 @@ import { PageHead } from '../../page-head.tsx';
 import { CopyButton } from '../../copy-button.tsx';
 import { Submit } from '../../submit.tsx';
 import { listDomains } from '../../../src/domains.ts';
+import { githubApp } from '../../../src/github.ts';
+import { BranchField } from '../../branch-field.tsx';
 import { getT } from '../../i18n.ts';
 import { LocalTime } from '../../lang.tsx';
 import { DownloadDatabase } from './download.tsx';
@@ -21,7 +23,7 @@ type Search = { error?: string; in?: string; value?: string; deployment?: string
 const TABS = ['uebersicht', 'deployments', 'logs', 'domains', 'env', 'build', 'ordner', 'datenbank', 'loeschen'] as const;
 type Tab = (typeof TABS)[number];
 // Fehler (in=…) und Rückmeldungen (saved=…) der Formulare öffnen den Reiter, in dem das Formular steht
-const TAB_OF: Record<string, Tab> = { google: 'domains', 'google-weg': 'domains' };
+const TAB_OF: Record<string, Tab> = { google: 'domains', 'google-weg': 'domains', branch: 'build' };
 
 export default async function ProjectPage(props: { params: Promise<{ id: string }>; searchParams: Promise<Search> }) {
   const t = await getT();
@@ -38,6 +40,7 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
   // Stand nur im Reiter abfragen, sonst kostet jede Seite einen Aufruf an die API
   const dbState = tab === 'datenbank' && db ? await databaseState(user.name, project.name).catch(() => undefined) : undefined;
   const rollback = tab === 'deployments' && deployments[0]?.status !== 'building' ? await rollbackTargets(user, project.id) : [];
+  const github = tab === 'build' && !!(await githubApp(user.id))?.installation_id;
   // Hauptdomain erst zeigen, wenn ihr Zertifikat angelegt ist (vorher antwortet sie nicht über HTTPS)
   const primary = domains.find((d) => d.is_primary && d.status === 'cert');
   const addresses = project.url
@@ -66,7 +69,7 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
         icon="project"
         color="var(--t-project)"
         title={project.name}
-        question={<a href={project.repo}>{project.repo.replace('https://github.com/', '')}</a>}
+        question={<><a href={project.repo}>{project.repo.replace('https://github.com/', '')}</a>{project.branch && ` · ${project.branch}`}</>}
       >
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <span className="rounded-full border-2 border-line bg-surface px-3 py-0.5"><Status status={deployments[0]?.status ?? null} /></span>
@@ -131,13 +134,13 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
               {buildLog}
               <section {...card(2)}>
                 <h2 className="label mb-3">{t('Verlauf')}</h2>
-                {rollback.length > 0 && <p className="mb-3 text-sm text-muted">{t('Zurückrollen startet das Image von damals in Sekunden, ohne neuen Build. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind; was eine Migration an der Datenbank geändert hat, macht es nicht rückgängig. Der nächste Push deployt wieder normal.')}</p>}
+                {rollback.length > 0 && <p className="mb-3 text-sm text-muted">{t('Zurückrollen startet das Image von damals in Sekunden, ohne neuen Build. Variablen, Ordner und Datenbank bleiben, wie sie jetzt sind; was eine Migration an der Datenbank geändert hat, macht es nicht rückgängig. Das geht auch auf den Stand eines anderen Branches: Der Branch des Projekts bleibt eingestellt, und sein nächster Push deployt wieder normal.')}</p>}
                 {deployments.length === 0 && <p className="text-sm text-muted">{t('Noch keine Deployments.')}</p>}
                 <ul className="rows">
                   {deployments.map((d) => (
                     <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                       <a className="link font-semibold" href={`?tab=deployments&deployment=${d.id}`} aria-current={d.id === shown?.id ? 'true' : undefined}>#{d.id}</a>
-                      <span className="text-sm text-muted">{d.sha?.slice(0, 7) ?? '–'} · <LocalTime iso={d.created_at.toISOString()} /></span>
+                      <span className="min-w-0 text-sm text-muted [overflow-wrap:anywhere]">{d.sha?.slice(0, 7) ?? '–'}{d.branch && ` · ${d.branch}`} · <LocalTime iso={d.created_at.toISOString()} /></span>
                       <span className="flex items-center gap-3">
                         {rollback.includes(d.id) && (
                           <form action={rollbackAction}>
@@ -272,7 +275,20 @@ export default async function ProjectPage(props: { params: Promise<{ id: string 
           )}
 
           {tab === 'build' && (
-            <section id="build" {...card(1)}>
+            <section id="branch" {...card(1)}>
+              <h2 className="label mb-1">Branch</h2>
+              <p className="mb-4 text-sm text-muted">{t('Von diesem Branch baut Shipli, und nur Pushes darauf deployen. Leer oder „Standard-Branch“ folgt dem Standard-Branch des Repos. Wirkt ab dem nächsten Deploy; was gerade vom bisherigen Branch baut, geht nicht mehr live.')}{saved === 'branch' && t(' Gespeichert.')}</p>
+              {errorIn('branch')}
+              <form action={setBranchAction} className="flex flex-wrap items-end gap-3">
+                <input type="hidden" name="projectId" value={project.id} />
+                <BranchField key={project.branch} repo={project.repo} value={project.branch ?? ''} connected={github} />
+                <Submit className="btn-primary" busy={t('Speichert …')}>{t('Speichern')}</Submit>
+              </form>
+            </section>
+          )}
+
+          {tab === 'build' && (
+            <section id="build" {...card(2)}>
               <h2 className="label mb-1">Build</h2>
               <p className="mb-4 text-sm text-muted">{t('Railpack erkennt Sprache und Framework selbst. Mit Dockerfile baut Shipli genau dieses, die Umgebungsvariablen kommen als Build-Argumente (ARG) und Secrets hinein. Die App muss auf')} <code>$PORT</code> {t('(3000) lauschen. Wirkt ab dem nächsten Deploy.')}{saved === 'build' && t(' Gespeichert.')}</p>
               {errorIn('build')}
