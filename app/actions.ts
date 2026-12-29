@@ -435,7 +435,7 @@ export type TokenState = { token?: string; error?: string };
 export async function createTokenAction(_prev: TokenState, form: FormData): Promise<TokenState> {
   const user = await requireUser();
   try {
-    const token = await createApiToken(user.id, field(form, 'name'));
+    const token = await createApiToken(user.id, field(form, 'name'), form.get('readOnly') === 'on');
     refresh();
     return { token };
   } catch (err) {

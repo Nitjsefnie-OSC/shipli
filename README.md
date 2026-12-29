@@ -52,7 +52,7 @@ What this does not cover: one VM has no failover (it can [grow to three](#after-
 - Redirect between `www` and the apex domain with one click
 - Google Search Console verification by uploading the HTML file
 - CPU, RAM, storage and project limits per user, monitoring for the admin, usage page for each user
-- An MCP server, so Claude Code or Codex can create projects and databases, deploy, roll back and read logs with a user's token
+- An MCP server, so Claude Code or Codex can create projects and databases, deploy, roll back and read logs with a user's token; claude.ai can connect too, best with a read-only token
 
 Not included on purpose: other databases than Postgres, billing, CDN, preview deployments, teams.
 

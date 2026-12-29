@@ -17,6 +17,7 @@ export function TokenForm({ url }: { url: string }) {
         <label className="field min-w-44 flex-1"><span>{t('Name, z. B. laptop-claude')}</span>
           <input name="name" required maxLength={40} autoComplete="off" spellCheck={false} />
         </label>
+        <label className="pick"><input type="checkbox" name="readOnly" /> {t('nur lesen')}</label>
         <Submit className="btn-primary" busy={t('Wird erzeugt …')}>{t('Token erzeugen')}</Submit>
       </form>
       <div className="mt-3"><ErrorBox error={state.error} /></div>
