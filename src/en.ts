@@ -241,6 +241,8 @@ export const EN: Record<string, string> = {
   'Noch keine GitHub App. Du kannst sie bei „Neues Projekt“ erstellen.': 'No GitHub App yet. You can create it under “New project”.',
   'Tokens für Claude und Codex': 'Tokens for Claude and Codex',
   'Ein Token gibt einem Agenten deine Rechte, ausser Löschen. Er gilt 90 Tage, höchstens 5 gleichzeitig.': 'A token gives an agent your permissions, except deleting. It is valid for 90 days, at most 5 at a time.',
+  'Mit „nur lesen“ sieht er Projekte, Deploys und Logs, kann aber nichts ändern.': 'With “read only” it sees projects, deploys and logs, but cannot change anything.',
+  'nur lesen': 'read only',
   'So verbindest du ihn': 'How to connect it',
   'zuletzt benutzt': 'last used',
   ', läuft ab': ', expires',
@@ -269,6 +271,11 @@ export const EN: Record<string, string> = {
   'Der Agent hat deine Rechte: Projekte anlegen, deployen und zurückrollen, Logs lesen, Variablen setzen und Domains anhängen. Löschen geht nur hier in der Oberfläche. Werte von Variablen zeigt Shipli nie an. Ein Token gilt 90 Tage und lässt sich unter Konto widerrufen.':
     'The agent has your permissions: create projects, deploy and roll back, read logs, set variables and attach domains. Deleting is only possible here in the interface. Shipli never shows the values of variables. A token is valid for 90 days and can be revoked under Account.',
   'Befehle': 'Commands',
+  'claude.ai und Claude-App: Adresse': 'claude.ai and Claude app: address',
+  'In claude.ai unter Connectors einen „Custom connector“ mit dieser Adresse hinzufügen.': 'In claude.ai, under Connectors, add a “Custom connector” with this address.',
+  'claude.ai und Claude-App: Request header „authorization“': 'claude.ai and Claude app: request header “authorization”',
+  'Bei der Anmeldung einen Request header mit diesem Wert eintragen. Fragt der Dialog nach einem „API key“, dort nur den Token ohne „Bearer“ und bei „Send as“ „Authorization: Bearer“ wählen. Nimm dafür einen Token „nur lesen“: Er liegt dann bei Anthropic, und Logs sind fremder Text, der Claude beeinflussen kann.':
+    'For the sign-in, add a request header with this value. If the dialog asks for an “API key”, enter only the token without “Bearer” and choose “Authorization: Bearer” under “Send as”. Use a “read only” token here: it is then stored at Anthropic, and logs are untrusted text that can influence Claude.',
   'Speichert den Token in ~/.claude.json.': 'Stores the token in ~/.claude.json.',
   'Codex liest den Token aus der Umgebungsvariable SHIPLI_TOKEN.': 'Codex reads the token from the environment variable SHIPLI_TOKEN.',
   'Codex, von Hand in ~/.codex/config.toml': 'Codex, by hand in ~/.codex/config.toml',
