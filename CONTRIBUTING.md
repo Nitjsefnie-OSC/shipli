@@ -26,7 +26,7 @@ npx tsc --noEmit
 npm test
 ```
 
-The same runs on every pull request. New logic needs a test; look at the `*.test.ts` file next to the code.
+The same runs on every pull request, and the image is built, started and updated from the last release (`scripts/image-test.sh <image>`). A pull request can only be merged once the `test` check is green. New logic needs a test; look at the `*.test.ts` file next to the code.
 
 - **Texts:** the German text in the code is the key, the English one goes into `src/en.ts`. `src/i18n.test.ts` tells you what is missing. If you do not speak German, write the English text and say so in the PR, and I will add the German one.
 - **Comments:** most are German. English is fine for new ones.

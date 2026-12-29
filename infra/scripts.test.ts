@@ -238,7 +238,8 @@ test('Images und GitHub Actions stehen mit Prüfsumme da', () => {
   ].filter((i) => !i.endsWith('${SHIPLI_IMAGE}')); // das setzt infra/rollout.sh selbst auf den Digest
   assert.ok(images.length >= 7, images.join('\n'));
   assert.deepEqual(images.filter((i) => !/@sha256:[0-9a-f]{64}$/.test(i)), []);
-  const actions = read(readdirSync('.github/workflows').map((f) => `.github/workflows/${f}`), /uses: (\S+)/g);
+  // ohne ./: ein Workflow aus diesem Repo kommt immer aus demselben Commit
+  const actions = read(readdirSync('.github/workflows').map((f) => `.github/workflows/${f}`), /uses: ([^.\s]\S*)/g);
   assert.ok(actions.length >= 5);
   assert.deepEqual(actions.filter((a) => !/@[0-9a-f]{40}$/.test(a)), []);
 });
