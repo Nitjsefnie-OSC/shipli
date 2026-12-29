@@ -59,10 +59,9 @@ target() {
   local ip=""; pve_local && ip=$(pve_ip "$1"); echo "${ip:-$1}"
 }
 # on_host <host> [args] <<<'skript': bash-Skript auf einem Proxmox-Host (ssh setzt argv zusammen, darum %q)
-# 9>&-: sonst erbt die gestartete VM die Sperre von detached und hält sie, solange sie läuft
 on_host() {
   local t; t=$(target "$1"); shift
-  if [ "$t" = local ]; then bash -s -- "$@" 9>&-; else ssh -o BatchMode=yes -o ConnectTimeout=10 "root@$t" "bash -s -- $(printf '%q ' "$@")"; fi
+  if [ "$t" = local ]; then bash -s -- "$@"; else ssh -o BatchMode=yes -o ConnectTimeout=10 "root@$t" "bash -s -- $(printf '%q ' "$@")"; fi
 }
 vm_name() { on_host "$1" "$2" <<<'qm config "$1" 2>/dev/null | sed -n "s/^name: //p"'; }
 # freie VM-ID auf dem Host (im Cluster clusterweit), ohne die schon gewählten
@@ -373,7 +372,8 @@ create_vms() {
     if [ "$have" = "$name" ]; then echo "VM ${vmids[i]} $name already exists"; continue; fi
     [ -z "$have" ] || die "VM ID ${vmids[i]} already belongs to $have"
     ssh-keygen -q -R "${nodes[i]}" >/dev/null 2>&1 || true
-    "$src/infra/proxmox-vm.sh" "$(target "${pve[i]}")" "${vmids[i]}" "$name" "${nodes[i]}" "$state/ssh-keys"
+    # 9>&-: sonst erbt die gestartete VM die Sperre von detached und hält sie, solange sie läuft
+    "$src/infra/proxmox-vm.sh" "$(target "${pve[i]}")" "${vmids[i]}" "$name" "${nodes[i]}" "$state/ssh-keys" 9>&-
   done
   [ -e "$HOME/shipli/current" ] || vm_notes "Shipli is being installed. Run \`shipli status\` on $(hostname) to see how far it is."
   for i in "${!nodes[@]}"; do
