@@ -538,6 +538,18 @@ export async function syncBackups(k: Clients): Promise<void> {
       ON CONFLICT DO NOTHING`;
   }
 
+  // Kommt die Datenbank von Shipli aus einem Backup, kennt sie einen Tausch von danach nicht. Massgebend ist der Cluster:
+  // was an einem PVC hängt, ist der heutige Stand, und ein ausgetauschtes PV trägt seine Frist bei sich.
+  const idle = sql`NOT EXISTS (SELECT 1 FROM restores r WHERE r.project_id = v.project_id AND r.status IN ('waiting', 'running'))`;
+  if (seen.length) await sql`UPDATE project_volumes v SET replaced_at = NULL, kept_until = NULL WHERE volume IN ${sql(seen.map((v) => v.volume))} AND replaced_at IS NOT NULL AND ${idle}`;
+  const inUse = new Set(seen.map((v) => v.volume));
+  for (const pv of (await k.core.listPersistentVolume({ labelSelector: `${KEPT}=true` })).items) {
+    const until = pv.metadata!.annotations?.[KEPT_UNTIL];
+    if (!until || inUse.has(pv.metadata!.name!)) continue;
+    await sql`UPDATE project_volumes v SET kept_until = ${until}::timestamptz, replaced_at = coalesce(replaced_at, ${until}::timestamptz - ${KEEP_DAYS} * interval '1 day')
+      WHERE volume = ${pv.metadata!.name!} AND kept_until IS NULL AND ${idle}`;
+  }
+
   const all = (await k.custom.listNamespacedCustomObject({ ...LONGHORN, plural: 'backups' }) as { items: LonghornBackup[] }).items;
   const owned = new Map((await sql<{ volume: string; kind: Kind; user: string; project: string }[]>`
     SELECT v.volume, v.kind, u.name AS "user", p.name AS project FROM project_volumes v JOIN projects p ON p.id = v.project_id JOIN users u ON u.id = p.user_id`).map((r) => [r.volume, r]));
@@ -546,10 +558,13 @@ export async function syncBackups(k: Clients): Promise<void> {
     const o = owned.get(b.status?.volumeName ?? '');
     if (known.delete(b.metadata.name) || !o || b.status?.state !== 'Completed' || !b.status.snapshotCreatedAt || !belongsTo(b, o.user, o.project, o.kind)) continue;
     const primary = primaries.get(`${namespaceOf(o.user)}/${dbOf(o.project)}`);
-    const main = o.kind === 'folder' || !primary || (JSON.parse(b.status.labels!.KubernetesStatus) as { pvcName: string }).pvcName === primary;
-    // ein ausgetauschtes Volume ändert sich nicht mehr, auch wenn Longhorn es weiter sichert
+    const { pvcName, pvStatus, lastPVCRefAt } = JSON.parse(b.status.labels!.KubernetesStatus) as { pvcName: string; pvStatus?: string; lastPVCRefAt?: string };
+    const main = o.kind === 'folder' || !primary || pvcName === primary;
+    // Ein ausgetauschtes Volume ändert sich nicht mehr, auch wenn Longhorn es weiter sichert. Das Backup sagt selbst, bis
+    // wann es an einem PVC hing: replaced_at fehlt, wenn die Datenbank von Shipli älter ist als der Tausch.
+    const left = pvStatus !== 'Bound' && lastPVCRefAt ? lastPVCRefAt : null;
     await sql`INSERT INTO volume_backups (name, volume, at, size_mib, main)
-      SELECT ${b.metadata.name}, volume, least(${b.status.snapshotCreatedAt}::timestamptz, replaced_at), ${Math.ceil(Number(b.status.volumeSize) / MIB)}, ${main}
+      SELECT ${b.metadata.name}, volume, least(${b.status.snapshotCreatedAt}::timestamptz, ${left}::timestamptz, replaced_at), ${Math.ceil(Number(b.status.volumeSize) / MIB)}, ${main}
       FROM project_volumes WHERE volume = ${b.status.volumeName!} ON CONFLICT DO NOTHING`;
   }
   // was übrig ist, hat Longhorn aufgeräumt; antwortet es mit einer leeren Liste, ist eher das Ziel gerade weg

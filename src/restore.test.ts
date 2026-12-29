@@ -506,6 +506,40 @@ test('Liste: von zwei Instanzen nur eine', () => {
   assert.deepEqual(withoutTwins([row('r2', 'b', 1, false), row('r1', 'a', 0, false)]).map((r) => r.source), ['r2']);
 });
 
+test('Datenbank von Shipli älter als der Tausch: ein späteres Backup des ausgetauschten Volumes gilt nicht als neuester Stand', { skip }, async () => {
+  const s = await setup('folder');
+  const { user } = s;
+  await startRestore(user, s.id, 'folder', s.backup, 'blog');
+  await run(s, 'folder');
+  const [{ volume: now }] = await sql`SELECT volume FROM project_volumes WHERE project_id = ${s.id} AND replaced_at IS NULL`;
+  const before = await sql`SELECT volume, replaced_at, kept_until FROM project_volumes WHERE project_id = ${s.id} AND replaced_at IS NOT NULL`;
+  assert.deepEqual(before.map((v) => v.volume), [s.v]);
+
+  // die Datenbank kommt aus einem Dump von vor dem Tausch, danach sichert Longhorn beide Volumes, das alte zuletzt
+  await sql`UPDATE project_volumes SET replaced_at = NULL, kept_until = NULL WHERE project_id = ${s.id}`;
+  const status = (more: object) => ({ labels: { KubernetesStatus: JSON.stringify({ namespace: s.ns, pvcName: 'blog-data', ...more }) } });
+  backup('richtig', now, s.ns, 'blog-data', '2026-12-02T10:00:00Z', status({ pvStatus: 'Bound', lastPVCRefAt: '' }));
+  backup('ausgetauscht', s.v, s.ns, 'blog-data', '2026-12-02T10:01:00Z', status({ pvStatus: 'Released', lastPVCRefAt: '2026-12-02T09:30:00Z' }));
+  const kept = get('persistentvolumes', s.v)!;
+  drop('persistentvolumes', kept); // neue VMs: das alte Volume gibt es nur noch als Backup
+  await syncBackups(k);
+  const list = await listBackups(user.id, s.id, 'folder');
+  assert.deepEqual(list.map((b) => [b.source, b.at.toISOString()]), [['richtig', '2026-12-02T10:00:00.000Z'], ['ausgetauscht', '2026-12-02T09:30:00.000Z'], [s.backup, '2026-12-01T10:00:00.000Z']]);
+
+  // liegt es noch im Cluster, ist der Weg zurück wieder da
+  put('persistentvolumes', kept);
+  await syncBackups(k);
+  const [first] = await listBackups(user.id, s.id, 'folder');
+  assert.deepEqual([first.source, first.kept], [s.v, true]);
+  const [again] = await sql`SELECT kept_until FROM project_volumes WHERE volume = ${s.v}`;
+  assert.equal(again.kept_until.getTime(), before[0].kept_until.getTime());
+
+  // umgekehrt: der Dump kennt das Zurücktauschen nicht, das benutzte Volume gilt darin als ausgetauscht
+  await sql`UPDATE project_volumes SET replaced_at = now() - interval '1 day' WHERE volume = ${now}`;
+  await syncBackups(k);
+  assert.equal((await sql`SELECT replaced_at FROM project_volumes WHERE volume = ${now}`)[0].replaced_at, null);
+});
+
 test('Longhorn räumt ein Backup auf: es verschwindet aus der Liste, eine leere Antwort löscht nichts', { skip }, async () => {
   const s = await setup('folder');
   const b = get('backups', s.backup, 'longhorn-system')!;
