@@ -11,6 +11,7 @@ import { sql } from './db.ts';
 const db = { skip: !process.env.DATABASE_URL && 'DATABASE_URL fehlt' };
 const suffix = randomBytes(3).toString('hex');
 after(async () => {
+  if (!process.env.DATABASE_URL) return;
   await sql`DELETE FROM users WHERE name LIKE ${'m' + suffix + '%'}`;
   await sql`DELETE FROM invites WHERE name LIKE ${'m' + suffix + '%'}`;
   await sql.end();
@@ -91,7 +92,7 @@ test('Admin bekommt über MCP keine Admin-Rechte', db, async () => {
   assert.equal(user?.is_admin, undefined);
 });
 
-test('Falsche Tokens sperren die IP nach 30 Versuchen', async () => {
+test('Falsche Tokens sperren die IP nach 30 Versuchen', db, async () => {
   const ip = `test-${suffix}`;
   const now = Date.now();
   for (let i = 0; i < 30; i++) await userByApiToken('Bearer kaputt', ip, now);

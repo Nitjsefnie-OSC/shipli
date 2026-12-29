@@ -11,6 +11,7 @@ import { sql } from './db.ts';
 const db = { skip: !process.env.DATABASE_URL && 'DATABASE_URL fehlt' };
 const suffix = randomBytes(3).toString('hex');
 after(async () => {
+  if (!process.env.DATABASE_URL) return;
   await sql`DELETE FROM users WHERE name LIKE ${'m' + suffix + '%'}`;
   await sql`DELETE FROM invites WHERE name LIKE ${'m' + suffix + '%'}`;
   await sql.end();

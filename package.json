@@ -13,7 +13,8 @@
     "db:init": "node --env-file-if-exists=.env.local scripts/db-init.ts",
     "invite": "node --env-file-if-exists=.env.local scripts/invite.ts",
     "deploy": "node --env-file-if-exists=.env.local scripts/deploy.ts",
-    "test": "node --env-file-if-exists=.env.local --test"
+    "test": "node --env-file-if-exists=.env.local --test --test-global-setup=scripts/before-tests.ts",
+    "test:pages": "next build && node --env-file-if-exists=.env.local --test --test-global-setup=scripts/before-tests.ts scripts/pages.ts"
   },
   "dependencies": {
     "@kubernetes/client-node": "2.0.2",
