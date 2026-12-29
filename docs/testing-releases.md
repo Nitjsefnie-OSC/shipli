@@ -45,6 +45,29 @@ Install the test version with the command from its release notes.
 7. **Servers:** `shipli update-nodes`. Then switch off the host with the primary database and write to a database meanwhile: no confirmed row may be missing.
 8. **Walls:** `infra/isolation-test.sh`.
 
+## Results
+
+December 2026, three Proxmox VE 9.3 hosts as described above, one Shipli VM on each (4 cores, 8 GB, 60 GB), v0.4.1-rc.2 and v0.4.2-rc.1:
+
+| Test | Result |
+|---|---|
+| Fresh install, three VMs, test disks in memory | 22 min, no questions after the start |
+| First app with Railpack, then the same app again | 5:51 min, then 47 s |
+| Update from v0.4.1-rc.2 to v0.4.2-rc.1 | interface and apps always reachable |
+| `shipli update-nodes`: new k3s and Ubuntu updates on three VMs | 20 min in total; interface away for at most 20 s at a time, an app with a folder once for 1:39 min |
+| Host switched off without warning | interface back after 44 s, an app with a folder after 1:39 min, in a second run 4:14 min |
+| Same, while writing to a database with two instances | 87 s without writes, none of 162 confirmed rows lost |
+| Restore from the NAS: folder, database, Shipli's own database | 1:13 min, 1:46 min, 2:11 min |
+| Undo the restore of Shipli's database | 1:29 min, apps kept running |
+| Isolation test | everything as expected |
+| Disk filled to 87 % | alarm after 15 min |
+
+What the first round found, all fixed before the release:
+
+- The VM kept the lock of the installer that had started it. After that, `shipli status` said "is working on" for good and every other command refused to start.
+- The installer gave up when k3s did not join at the first attempt, which happens on slow disks.
+- The last window of the installer covered the hints of the check before it.
+
 ## Clean up
 
 Delete the test VMs with `qm destroy <id> --purge`, unmount the tmpfs, remove the ISO, and check that the storage is back where it was.
