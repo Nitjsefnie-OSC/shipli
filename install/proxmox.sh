@@ -6,6 +6,8 @@
 # Proxmox-Host nicht (getrennte Netze), läuft es auf einem anderen Linux-Rechner:
 # SHIPLI_PVE_HOSTS="<host1> <host2> <host3>" setzen. Einen Proxmox-Cluster braucht es nicht, das Skript fragt einmal nach
 # dem root-Passwort der anderen Hosts. Danach gibt es den Befehl `shipli`:
+#   shipli status             wie weit der Install ist, danach Adresse, Login und was noch fehlt (auch ohne Argument)
+#   shipli log                dem laufenden Install zuschauen
 #   shipli update [version]   neue Version ausrollen (Standard: neuestes Release)
 #   shipli add-node           von 1 auf 3 Nodes (HA)
 #   shipli add-disk <GB>      jeder Node eine Disk dieser Grösse für Longhorn anhängen
@@ -15,9 +17,10 @@ set -euo pipefail
 [ -n "${SHIPLI_REPO:-}" ] || SHIPLI_REPO=$(sed -n 's/^SHIPLI_REPO=//p' "${SHIPLI_ENV:-$HOME/.config/shipli/shipli.env}" 2>/dev/null || true)
 REPO=${SHIPLI_REPO:-lueli11/shipli}
 cmd=${1:-install}
+[ $# = 0 ] && [ "$(basename "$0")" = shipli ] && cmd=status
 die() { echo "Error: $*" >&2; exit 1; }   # bis install/lib.sh da ist
 command -v qm >/dev/null && { [ "$(id -u)" = 0 ] || die "run this as root on the Proxmox host"; }
-for c in curl perl openssl ssh base64; do command -v $c >/dev/null || die "$c is missing"; done
+for c in curl perl openssl ssh base64 flock setsid; do command -v $c >/dev/null || die "$c is missing"; done
 
 # Per curl gestartet (kein Pfad) oder update: Repo in der gewünschten Version holen und das Skript von dort starten
 if [ -z "${BASH_SOURCE[0]:-}" ] || { [ "$cmd" = update ] && [ -z "${SHIPLI_FETCHED:-}" ]; }; then
@@ -330,8 +333,10 @@ create_vms() {
     if [ "$have" = "$name" ]; then echo "VM ${vmids[i]} $name already exists"; continue; fi
     [ -z "$have" ] || die "VM ID ${vmids[i]} already belongs to $have"
     ssh-keygen -q -R "${nodes[i]}" >/dev/null 2>&1 || true
-    "$src/infra/proxmox-vm.sh" "$(target "${pve[i]}")" "${vmids[i]}" "$name" "${nodes[i]}" "$state/ssh-keys"
+    # 9>&-: sonst erbt die gestartete VM die Sperre von detached und hält sie, solange sie läuft
+    "$src/infra/proxmox-vm.sh" "$(target "${pve[i]}")" "${vmids[i]}" "$name" "${nodes[i]}" "$state/ssh-keys" 9>&-
   done
+  [ -e "$HOME/shipli/current" ] || vm_notes "Shipli is being installed. Run \`shipli status\` on $(hostname) to see how far it is."
   for i in "${!nodes[@]}"; do
     echo "Waiting for ${nodes[i]} (SSH, cloud-init, system updates; up to 10 min) …"
     for _ in $(seq 1 100); do vssh "${nodes[i]}" 'cloud-init status --wait >/dev/null 2>&1; true' 2>/dev/null && continue 2; sleep 6; done
@@ -368,7 +373,7 @@ install_k3s() {
   done
   again k wait --for=condition=Ready node --all --timeout=600s >/dev/null
   "$src/infra/manifests-sync.sh" --apply >/dev/null
-  echo "Waiting for Longhorn, cert-manager, zot and Traefik (5 to 10 min the first time) …"
+  step "3 of 4: storage, certificates and registry (5 to 10 min the first time)"
   for _ in $(seq 1 120); do
     k get crd clusterissuers.cert-manager.io ingressroutes.traefik.io >/dev/null 2>&1 && k get ns zot >/dev/null 2>&1 \
       && k get storageclass longhorn >/dev/null 2>&1 && break
@@ -379,28 +384,136 @@ install_k3s() {
 
 finish() {
   ln -sfn "$src" "$HOME/shipli/current"
-  if [ -w /usr/local/bin ]; then ln -sf "$HOME/shipli/current/install/proxmox.sh" /usr/local/bin/shipli
-  else mkdir -p ~/.local/bin && ln -sf "$HOME/shipli/current/install/proxmox.sh" ~/.local/bin/shipli; fi
+  link_cli
+  vm_notes "**[Open Shipli](https://$SHIPLI_HOST)**
+
+Login, password and what is left to do: run \`shipli status\` on $(hostname)."
+  login_note "Shipli: https://$SHIPLI_HOST  (login, password and what is left to do: shipli status)"
+  echo "Shipli $SHIPLI_VERSION is running."
+}
+
+# --- Hintergrund und Stand ------------------------------------------------------------------------------------------
+
+log=$state/install.log
+# SHIPLI_BIN und SHIPLI_PROFILE nur für die Tests
+bin=${SHIPLI_BIN:-/usr/local/bin} profile=${SHIPLI_PROFILE:-/etc/profile.d}
+link_cli() {
+  local to=$src/install/proxmox.sh
+  [ ! -e "$HOME/shipli/current" ] || to=$HOME/shipli/current/install/proxmox.sh
+  if [ -w "$bin" ]; then ln -sf "$to" "$bin/shipli"
+  else mkdir -p ~/.local/bin && ln -sf "$to" ~/.local/bin/shipli; fi
+}
+step() { echo "$1" > "$state/step"; printf '\n== %s  %s\n' "$(date +%H:%M)" "$1"; }
+# Notizen der VMs, in der Oberfläche von Proxmox zu sehen. Ersetzt nur leere und eigene (shipli-note), nie die des Users
+vm_notes() {
+  local i
+  for i in "${!nodes[@]}"; do
+    [ "$(vm_name "${pve[i]}" "${vmids[i]}" 2>/dev/null)" = "$SHIPLI_NAME-$((i + 1))" ] || continue
+    on_host "${pve[i]}" "${vmids[i]}" "$1
+
+<!-- shipli-note -->" <<'REMOTE' 2>/dev/null || true
+old=$(qm config "$1" | grep '^description:')
+if [ -z "$old" ] || grep -q shipli-note <<<"$old"; then qm set "$1" --description "$2" >/dev/null; fi
+REMOTE
+  done
+}
+# eine Zeile beim nächsten Login in der Shell des Hosts
+login_note() {
+  echo "$1" > "$state/login-note"
+  [ -w "$profile" ] || return 0
+  # shellcheck disable=SC2016
+  printf '# Shipli (install/proxmox.sh)\ncase $- in *i*) [ ! -r "%s" ] || cat "%s" ;; esac\n' "$state/login-note" "$state/login-note" > "$profile/shipli.sh"
+}
+running() { [ -e "$state/lock" ] && ! flock -n "$state/lock" true; }
+
+# Der lange Teil läuft losgelöst vom Fenster (setsid) weiter, hier läuft nur das Protokoll mit. $1: install oder add-node
+detach() {
+  local pid rc=0
+  link_cli
+  rm -f "$state/result"
+  (umask 077; : > "$log")
+  SHIPLI_DETACHED=1 SHIPLI_YES=1 setsid nohup bash "$src/install/proxmox.sh" "$1" >> "$log" 2>&1 < /dev/null &
+  pid=$!
+  echo
+  echo "From here on it runs by itself. You can close this window: shipli status shows how far it is."
+  trap 'echo; echo "It continues in the background. See: shipli status"; exit 130' INT
+  tail -n +1 -f --pid="$pid" "$log" || true
+  wait "$pid" || rc=$?
+  trap - INT
+  echo
+  show_status
+  return $rc
+}
+# im losgelösten Prozess: Sperre halten und am Schluss das Ergebnis festhalten
+detached() {
+  exec 9> "$state/lock"
+  flock -n 9 || die "an installation is already running"
+  echo $$ > "$state/pid"
+  echo "$1" > "$state/job"
+  trap 'rc=$?; echo $rc > "$state/result"; [ $rc = 0 ] || stopped' EXIT
+  login_note "Shipli is being installed, see: shipli status"
+}
+stopped() {
+  login_note "The Shipli installation stopped, see: shipli status"
+  [ -e "$HOME/shipli/current" ] || vm_notes "The Shipli installation stopped. Run \`shipli status\` on $(hostname)."
+}
+
+# Wie steht es: laufender oder abgebrochener Install, sonst Adresse, Login und was von aussen noch fehlt
+show_status() {
+  local good='✔' bad='✖' ready cert reason dns result=""
+  [ ! -s "$state/result" ] || result=$(cat "$state/result")
+  if running; then
+    echo "Shipli is working on: $(cat "$state/step" 2>/dev/null)"
+    echo "It runs without this window. Watch it with: shipli log"
+    return 0
+  elif [ -e "$log" ] && [ "$result" != 0 ]; then
+    echo "$bad Stopped at: $(cat "$state/step" 2>/dev/null)"
+    echo
+    grep -v '^$' "$log" | tail -n 8 | sed 's/^/    /' || true
+    echo
+    echo "Continue with: shipli $(cat "$state/job" 2>/dev/null || echo install)    Everything: $log"
+  fi
+  [ -e "$HOME/shipli/current" ] || return 0
   cat <<EOF
 
-Shipli $SHIPLI_VERSION is running.
+  Shipli:     https://$SHIPLI_HOST
+  Login:      ${SHIPLI_ADMIN_EMAIL:-}
+  Password:   $(cat "$state/admin-password" 2>/dev/null)   (the initial one, change it under “Account”)
 
-  Interface:    https://$SHIPLI_HOST
-  Login:        $SHIPLI_ADMIN_EMAIL
-  Password:     $(cat "$state/admin-password")   (initial password, change it under “Account”)
+EOF
+  if ready=$(k get nodes --no-headers 2>/dev/null); then
+    ready=$(awk '$2 ~ /^Ready/' <<<"$ready" | wc -l | tr -d ' ')
+    echo "  $([ "$ready" = ${#nodes[@]} ] && echo $good || echo $bad) $ready of ${#nodes[@]} VMs are running"
+  else
+    echo "  $bad The cluster does not answer. Is the VM $SHIPLI_NAME-1 (${nodes[0]}) running?"
+    return 0
+  fi
+  cert=$(k -n shipli-system get certificate shipli -o 'jsonpath={.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null) || cert=""
+  if [ "$cert" = True ]; then echo "  $good HTTPS certificate"
+  else
+    echo "  $bad No HTTPS certificate yet. It follows by itself once both of these are right:"
+    dns=$(check_dns "$SHIPLI_HOST" "$SHIPLI_PUBLIC_IP")
+    if [ -z "$dns" ]; then echo "      $good DNS: $SHIPLI_HOST -> $SHIPLI_PUBLIC_IP"
+    else echo "${dns//NOTE /      $bad }"; fi
+    if [ "$SHIPLI_TRUSTED_IPS" = "[]" ]; then echo "      ? Router: forward TCP 80 and 443 to $SHIPLI_INGRESS_IP"
+    else echo "      ? Proxy: SNI passthrough to $SHIPLI_INGRESS_IP, port 80 too (examples in $src/examples/)"; fi
+    reason=$(k -n shipli-system get challenges.acme.cert-manager.io -o 'jsonpath={.items[0].status.reason}' 2>/dev/null) || reason=""
+    [ -z "$reason" ] || echo "      Last answer: $reason"
+    echo "      If both are right and it still fails, ask your provider whether you have a public IPv4 of your own (no CGNAT)."
+  fi
+  if [ -n "${SHIPLI_BACKUP_TARGET:-}" ]; then echo "  $good Backups go to $SHIPLI_BACKUP_TARGET"
+  else echo "  ? Backups are off, see https://github.com/$REPO#backups"; fi
+  cat <<EOF
 
-Left to do so it works from outside:
-  1. DNS: A record $SHIPLI_HOST -> $SHIPLI_PUBLIC_IP
-  2. $( [ "$SHIPLI_TRUSTED_IPS" = "[]" ] && echo "Router: forward TCP 80 and 443 to $SHIPLI_INGRESS_IP" || echo "Proxy: SNI passthrough to $SHIPLI_INGRESS_IP (examples in $src/examples/)")
-  The certificate follows by itself once both are correct. Then create the GitHub App under “New project”
-  and invite friends under “Users”.
-
-Manage with: shipli update | shipli add-node | shipli add-disk <GB>
-Configuration and secrets are in $state/, back that folder up.
-Backups of apps and databases are off until you set a target: see SHIPLI_BACKUP_TARGET in install/shipli.env.example.
+  Next: log in, create your GitHub App under “New project” and invite friends under “Users”.
+  Keep a copy of $state/ somewhere safe: without the data-key in there a backup cannot be read.
+  Commands: shipli status | log | update | add-node | add-disk <GB>
 EOF
 }
 
+installed() { [ -f "$SHIPLI_ENV" ] || die "Shipli is not installed here ($SHIPLI_ENV is missing)"; load; }
+
+! running || [[ $cmd = status || $cmd = log ]] || die "an installation is running, see: shipli status"
 case $cmd in
   install)
     if [ -f "$SHIPLI_ENV" ]; then
@@ -418,10 +531,22 @@ case $cmd in
       esac
     else configure; fi
     load
+    [ -n "${SHIPLI_DETACHED:-}" ] || { detach install && exit; exit 1; }
+    detached install
+    step "1 of 4: virtual machines"
     create_vms
+    step "2 of 4: Kubernetes"
     install_k3s
+    step "4 of 4: Shipli"
     SHIPLI_ROLLOUT_TIMEOUT=900s "$src/infra/rollout.sh" "$SHIPLI_IMAGE"
     finish
+    ;;
+  status) installed; show_status ;;
+  log)
+    installed
+    [ -e "$log" ] || die "there is no log yet"
+    if running; then tail -n +1 -f --pid="$(cat "$state/pid")" "$log" || true; echo; show_status
+    else cat "$log"; fi
     ;;
   update)
     # die Konfiguration nennt noch die alte Version
@@ -450,8 +575,13 @@ case $cmd in
       3) echo "The configuration already lists 3 nodes, continuing where it stopped" ;;
       *) die "only works from 1 to 3 nodes (now ${#nodes[@]})" ;;
     esac
+    [ -n "${SHIPLI_DETACHED:-}" ] || { detach add-node && exit; exit 1; }
+    detached add-node
+    step "1 of 4: virtual machines"
     create_vms
+    step "2 of 4: Kubernetes"
     install_k3s
+    step "4 of 4: copies of the database and the volumes"
     # Longhorn legt die StorageClass mit 3 Kopien erst nach einer Weile neu an. Vorher angelegte Volumes hätten nur eine
     # (Ausfalltest 11.12.2026: zweite Datenbank-Instanz weg), also erst danach zweite Instanz und Registry ausrollen
     for _ in $(seq 1 60); do [ "$(k get storageclass longhorn -o 'jsonpath={.parameters.numberOfReplicas}' 2>/dev/null)" = 3 ] && break; sleep 10; done
@@ -471,6 +601,7 @@ case $cmd in
       [ "$i" = 180 ] && die "after 30 min only $ok of $all volumes have three copies (kubectl -n longhorn-system get volumes.longhorn.io)"
     done
     echo "Shipli now runs on 3 nodes: $SHIPLI_NODES"
+    finish
     ;;
   add-disk)
     load
@@ -496,5 +627,5 @@ REMOTE
       echo "$node: ${size} GB as disk$n in Longhorn"
     done
     ;;
-  *) die "unknown command $cmd (install, update, add-node, add-disk)" ;;
+  *) die "unknown command $cmd (install, status, log, update, add-node, add-disk)" ;;
 esac

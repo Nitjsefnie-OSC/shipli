@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 // Die Skripte laufen mit einer erfundenen Konfiguration, und im PATH stehen Attrappen vor den echten Programmen:
 // nichts davon erreicht einen Server. Jede Attrappe schreibt ihre Argumente nach calls.
@@ -26,22 +26,26 @@ function run(t: { after(fn: () => void): void }, script: string, config: Record<
 const bash5 = Number(spawnSync('bash', ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout) >= 5;
 
 /** Der Installer mit Attrappen bis zu den Fragen und Prüfungen; answers sind die Eingaben. Beim Anlegen der VMs bricht er ab. */
-function install(t: { after(fn: () => void): void }, stubs: Record<string, string>, answers: string[], env: Record<string, string> = {}, config = '') {
+function install(t: { after(fn: () => void): void }, stubs: Record<string, string>, answers: string[], env: Record<string, string> = {}, config = '', args: string[] = [], files: Record<string, string> = {}) {
   const home = mkdtempSync(join(tmpdir(), 'shipli-install-'));
   t.after(() => rmSync(home, { recursive: true }));
-  for (const d of ['bin', '.ssh']) mkdirSync(join(home, d));
+  for (const d of ['bin', 'cli', '.ssh']) mkdirSync(join(home, d));
   for (const f of ['id_ed25519', 'id_ed25519.pub']) writeFileSync(join(home, '.ssh', f), 'ssh-ed25519 AAAA test');
   const file = join(home, 'shipli.env');
   if (config) writeFileSync(file, config);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(home, name)), { recursive: true });
+    writeFileSync(join(home, name), text);
+  }
   writeFileSync(join(home, 'calls'), '');
   for (const [name, body] of Object.entries(stubs)) {
     writeFileSync(join(home, 'bin', name), `#!${realBash}\necho "${name} $*" >> "${home}/calls"\n${body.replaceAll('/bin/bash', realBash)}\n`);
     chmodSync(join(home, 'bin', name), 0o755);
   }
-  const r = spawnSync(realBash, ['install/proxmox.sh'], {
-    env: { NODE_ENV: 'test', PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, SHIPLI_ENV: file, ...env }, encoding: 'utf8', input: answers.join('\n') + '\n', timeout: 60_000,
+  const r = spawnSync(realBash, ['install/proxmox.sh', ...args], {
+    env: { NODE_ENV: 'test', PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, SHIPLI_ENV: file, SHIPLI_BIN: join(home, 'cli'), SHIPLI_PROFILE: join(home, 'cli'), ...env }, encoding: 'utf8', input: answers.join('\n') + '\n', timeout: 60_000,
   });
-  return { out: r.stdout + r.stderr, status: r.status, calls: readFileSync(join(home, 'calls'), 'utf8'), config: existsSync(file) ? readFileSync(file, 'utf8') : '' };
+  return { out: r.stdout + r.stderr, status: r.status, calls: readFileSync(join(home, 'calls'), 'utf8'), read: (f: string) => readFileSync(join(home, f), 'utf8'), config: existsSync(file) ? readFileSync(file, 'utf8') : '' };
 }
 const realBash = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim();
 const example = readFileSync('install/shipli.env.example', 'utf8');
@@ -178,6 +182,11 @@ esac`;
 ${answer('$h')}`,
     'ssh-copy-id': 'd=$(dirname "$0")/..; touch "$d/key-${!##root@}"',
     'ssh-keygen': '', 'ssh-add': '',
+    // gibt es auf macOS nicht: setsid startet nur, flock meldet immer „frei“. Auf Linux laufen die echten
+    ...(process.platform === 'linux' ? {} : {
+    setsid: 'exec "$@"', nohup: 'exec "$@"', flock: '',
+    tail: `case "$*" in *--pid*) while kill -0 "$(sed 's/.*--pid=\\([0-9]*\\).*/\\1/' <<<"$*")" 2>/dev/null; do sleep 0.1; done; cat "\${!#}";; *) exec /usr/bin/tail "$@";; esac`,
+    }),
   };
 };
 
@@ -209,11 +218,45 @@ test('Installer: scheitert eine Prüfung, wird nichts angelegt und nichts gespei
   assert.equal(config, '');
 });
 
-test('Installer: nach einem Abbruch lassen sich die Werte ändern, die alten sind die Vorgabe', { skip: !bash5 }, (t) => {
-  const old = `SHIPLI_NAME=web\nSHIPLI_NODES=192.168.1.60\nSHIPLI_PVE_HOSTS=pve\nSHIPLI_VMIDS=100\nSHIPLI_GATEWAY=192.168.1.1\nSHIPLI_PREFIX=24
+const saved = `SHIPLI_NAME=web\nSHIPLI_NODES=192.168.1.60\nSHIPLI_PVE_HOSTS=pve\nSHIPLI_VMIDS=100\nSHIPLI_GATEWAY=192.168.1.1\nSHIPLI_PREFIX=24
 SHIPLI_DNS=192.168.1.1\nSHIPLI_API_VIP=192.168.1.61\nSHIPLI_INGRESS_IP=192.168.1.62\nSHIPLI_BRIDGE=vmbr0\nSHIPLI_STORAGE=falsch\nSHIPLI_HOST=web.example.com
 SHIPLI_ADMIN_EMAIL=ich@example.com\nSHIPLI_PUBLIC_IP=203.0.113.7\nSHIPLI_DOMAIN=203-0-113-7.sslip.io\nSHIPLI_BLOCKED_DOMAINS=example.com\nSHIPLI_TRUSTED_IPS=[]\n`;
-  const { config } = install(t, proxmox(), ['change', '1', '', '', '', '', '', '', '', '', '', '', 'local-zfs', '', '', '', '', '', 'n', '', 'go'], {}, old);
+
+test('Installer im Hintergrund: scheitert er, stehen Schritt, Grund und der nächste Befehl da', { skip: !bash5 }, (t) => {
+  const stubs = { ...proxmox(), qm: 'exit 1' };
+  // sleep steht für die VM: sie läuft weiter und darf die Sperre des Installers nicht behalten
+  stubs.bash = stubs.bash.replace('*pvesm*)', '*"qm create"*) sleep 20 >/dev/null 2>&1 & echo "storage kaputt" >&2; exit 1;;\n  *pvesm*)');
+  const { out, status, read } = install(t, stubs, [], { SHIPLI_YES: '1' }, saved);
+  assert.match(out, /You can close this window/);
+  assert.match(out, /✖ Stopped at: 1 of 4: virtual machines/);
+  assert.match(out, /storage kaputt/);
+  assert.match(out, /Continue with: shipli install/);
+  assert.notEqual(status, 0);
+  assert.equal(read('result').trim(), '1');
+  assert.match(read('login-note'), /stopped/);
+  assert.match(read('cli/shipli.sh'), /login-note/);
+  assert.match(read('cli/shipli'), /^#!.*bash/, 'der Befehl shipli ist schon vor dem Ende da');
+});
+
+test('shipli status: Adresse, Login und was noch fehlt', { skip: !bash5 }, (t) => {
+  const status = (cert: string) => {
+    const stubs = { ...proxmox(), ssh: `case "$*" in *certificate*) echo ${cert};; *challenges*) echo "wrong status code 404";; *nodes*) echo "web-1 Ready control-plane 5m v1";; esac` };
+    return install(t, stubs, [], {}, saved, ['status'], { 'shipli/current': '', 'admin-password': 'geheim123' }).out;
+  };
+  const open = status('False');
+  assert.match(open, /https:\/\/web\.example\.com/);
+  assert.match(open, /geheim123/);
+  assert.match(open, /✔ 1 of 1 VMs are running/);
+  assert.match(open, /✖ DNS: web\.example\.com has no entry yet/);
+  assert.match(open, /forward TCP 80 and 443 to 192\.168\.1\.62/);
+  assert.match(open, /wrong status code 404/);
+  const done = status('True');
+  assert.match(done, /✔ HTTPS certificate/);
+  assert.doesNotMatch(done, /forward TCP/);
+});
+
+test('Installer: nach einem Abbruch lassen sich die Werte ändern, die alten sind die Vorgabe', { skip: !bash5 }, (t) => {
+  const { config } = install(t, proxmox(), ['change', '1', '', '', '', '', '', '', '', '', '', '', 'local-zfs', '', '', '', '', '', 'n', '', 'go'], {}, saved);
   assert.match(config, /^SHIPLI_NAME=web$/m);
   assert.match(config, /^SHIPLI_NODES=192\.168\.1\.60$/m);
   assert.match(config, /^SHIPLI_STORAGE=local-zfs$/m);
