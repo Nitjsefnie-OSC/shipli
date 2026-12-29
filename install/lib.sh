@@ -8,7 +8,10 @@ die() { echo "Error: $*" >&2; exit 1; }
 
 tui() { [ -t 0 ] && command -v whiptail >/dev/null; }
 # Höhe für einen Text in einem 76 Zeichen breiten Fenster, $2: Zeilen für Eingabe oder Auswahl
-height() { local n; n=$(($(fold -s -w 70 <<<"$1" | wc -l) + ${2:-0} + 7)); echo $((n < 10 ? 10 : n > 23 ? 23 : n)); }
+height() {
+  local n max; max=$(($(tput lines 2>/dev/null || echo 24) - 1))
+  n=$(($(fold -s -w 70 <<<"$1" | wc -l) + ${2:-0} + 7)); echo $((n < 10 ? 10 : n > max ? max : n))
+}
 notice() {
   if [ -z "${SHIPLI_YES:-}" ] && tui; then whiptail --title Shipli --msgbox "$1" "$(height "$1")" 76
   else echo "$1" >&2; fi
