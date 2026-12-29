@@ -1,7 +1,18 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac, createVerify, generateKeyPairSync } from 'node:crypto';
-import { appJwt, manifest, signedBody, verifySignature } from './github.ts';
+import { createHmac, createVerify, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { acceptInvite, createInvite, userBySession } from './auth.ts';
+import { sql } from './db.ts';
+import { appJwt, convertManifest, githubApp, githubAppById, linkInstallation, listRepos, manifest, signedBody, verifySignature } from './github.ts';
+
+const db = { skip: !process.env.DATABASE_URL && 'DATABASE_URL fehlt' };
+const suffix = randomBytes(3).toString('hex');
+after(async () => {
+  if (!process.env.DATABASE_URL) return;
+  await sql`DELETE FROM users WHERE name LIKE ${`g${suffix}-%`}`;
+  await sql`DELETE FROM invites WHERE name LIKE ${`g${suffix}-%`}`;
+  await sql.end();
+});
 
 test('Webhook-Signatur: richtig, falsch, fehlt', () => {
   const body = '{"ref":"refs/heads/main"}';
@@ -68,4 +79,40 @@ test('Manifest: private App pro User, nur Leserechte, Rückweg über /api/github
   assert.match(m.name, /^Shipli-x{20}-[0-9a-f]{6}$/);
   assert.ok(m.name.length <= 34);
   assert.notEqual(manifest('https://a.ch', 'nino').name, manifest('https://a.ch', 'nino').name);
+});
+
+test('GitHub App: erstellen, installieren, Repos lesen; eine fremde Installation wird nicht übernommen', db, async (t) => {
+  const user = (await userBySession(await acceptInvite(await createInvite(`g${suffix}-a@example.com`, `g${suffix}-a`), 'langes-passwort')))!;
+  const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+  const appId = 2_000_000 + randomBytes(3).readUIntBE(0, 3);
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const { pathname, searchParams } = new URL(String(input));
+    asked.push(`${init?.method ?? 'GET'} ${pathname}`);
+    if (pathname === '/app-manifests/ein%2Fcode/conversions') return Response.json({ id: appId, slug: 'x', pem, webhook_secret: 'geheim', html_url: 'https://github.com/apps/x' });
+    if (pathname === '/app/installations/7') return Response.json({});
+    if (pathname === '/app/installations/7/access_tokens') return Response.json({ token: 'kurz' });
+    if (pathname === '/installation/repositories') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer kurz');
+      const n = searchParams.get('page') === '1' ? 100 : 1;
+      return Response.json({ repositories: Array.from({ length: n }, (_, i) => ({ full_name: `z/${n}-${i}`, html_url: '', private: true, default_branch: 'main' })) });
+    }
+    return new Response(null, { status: 404 });
+  });
+
+  await assert.rejects(linkInstallation(user.id, 7), /Zuerst die GitHub App erstellen/);
+  await convertManifest(user.id, 'ein/code');
+  await assert.rejects(listRepos((await githubApp(user.id))!), /noch nicht installiert/);
+  // die Nummer steht in der URL und lässt sich fälschen: GitHub kennt 8 bei dieser App nicht
+  await assert.rejects(linkInstallation(user.id, 8), /gehört nicht zu deiner GitHub App/);
+  assert.equal((await githubApp(user.id))!.installation_id, null);
+  await linkInstallation(user.id, 7);
+  const app = (await githubAppById(appId))!;
+  assert.deepEqual([app.user_id, app.installation_id, app.webhook_secret, app.pem], [user.id, 7, 'geheim', pem]);
+  assert.equal((await listRepos(app)).length, 101, 'alle Seiten, nicht nur die erste');
+  assert.ok(asked.includes('POST /app/installations/7/access_tokens'));
+
+  // eine neue App ersetzt die alte, deren Installation gilt nicht für sie
+  await convertManifest(user.id, 'ein/code');
+  assert.equal((await githubApp(user.id))!.installation_id, null);
 });
