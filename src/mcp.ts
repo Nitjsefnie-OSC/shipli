@@ -111,6 +111,24 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
   tool('list_projects', "The user's projects with address and last deploy (ID for get_deploy_status and get_build_log).", {}, async () =>
     (await listProjects(user.id)).map((p) => ({ id: p.id, name: p.name, repo: p.repo, url: p.live, stopped: p.stopped, last_deploy: p.deployment_id && { id: p.deployment_id, status: p.status } })), READ);
 
+  tool('get_project', 'Settings of one project: build type, mode, folder, names of the environment variables (never values), domains, database and last deploy. Read this before you change something. Live state: get_domain_status, get_database_status.', {
+    project_id: projectId,
+  }, async ({ project_id }) => {
+    const p = await requireProject(user, project_id);
+    const [all, variables, domains, db] = await Promise.all([listProjects(user.id), listEnvKeys(user.id, project_id), listDomains(user.id, project_id), getDatabase(user.id, project_id)]);
+    const { live, deployment_id, status } = all.find((x) => x.id === project_id)!;
+    return {
+      id: p.id, name: p.name, repo: p.repo, url: live, stopped: p.stopped,
+      last_deploy: deployment_id && { id: deployment_id, status },
+      mode: p.replicas > 1 ? 'cluster (two copies)' : 'single copy',
+      build: p.dockerfile ? { type: 'dockerfile', file: p.dockerfile, context: p.docker_context ?? '.', target: p.docker_target } : { type: 'railpack' },
+      folder: p.volume_path && { path: p.volume_path, size_mib: p.volume_mib },
+      variables,
+      domains: domains.map((d) => ({ name: d.name, primary: d.is_primary, certificate: d.status === 'cert' })),
+      database: db ? { size_gb: db.size_mib / 1024, variable: db.env_name } : null,
+    };
+  }, READ);
+
   tool('list_repos', "Repos the user's GitHub App gives access to (private ones too). Without the app only public repos work.", {}, async () => {
     const app = await githubApp(user.id);
     if (!app?.installation_id) throw new Error('No GitHub App installed. Set it up in Shipli under “New project”, then private repos work too.');
