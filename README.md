@@ -209,7 +209,7 @@ Projects created after that backup disappear from the interface, but their apps 
 
 1. Make sure the old VMs are gone or switched off for good: two clusters must not write to the same backup target.
 2. Put the folder back to `~/.config/shipli/` on the machine that runs the installer. In `shipli.env`, change `SHIPLI_NODES`, `SHIPLI_PVE_HOSTS` and `SHIPLI_VMIDS` if the new VMs get other addresses, hosts or IDs. Leave `data-key`, `backup-s3` and `SHIPLI_BACKUP_*` as they are.
-3. Install the version that was running (`SHIPLI_VERSION` in `shipli.env`). The installer finds the configuration and asks nothing:
+3. Install the version that was running (`SHIPLI_VERSION` in `shipli.env`). The installer finds the configuration; choose "Continue with these settings":
    ```sh
    export SHIPLI_VERSION=$(sed -n 's/^SHIPLI_VERSION=//p' ~/.config/shipli/shipli.env)
    bash -c "$(curl -fsSL "https://raw.githubusercontent.com/lueli11/shipli/$SHIPLI_VERSION/install/proxmox.sh")"

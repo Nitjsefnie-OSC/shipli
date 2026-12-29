@@ -53,7 +53,9 @@ December 2026, three Proxmox VE 9.3 hosts as described above, one Shipli VM on e
 |---|---|
 | Fresh install, three VMs, test disks in memory | 22 min, no questions after the start |
 | First app with Railpack, then the same app again | 5:51 min, then 47 s |
-| Update from v0.4.1-rc.2 to v0.4.2-rc.1 | interface and apps always reachable |
+| Update from v0.4.0 to v0.4.1-rc.2, one VM | 85 s, interface and app always reachable, variable and database kept |
+| Update from v0.4.1-rc.2 to v0.4.2-rc.1, three VMs | interface and apps always reachable |
+| Update to a version that does not start | back on the old one by itself after 6 min, interface always reachable |
 | `shipli update-nodes`: new k3s and Ubuntu updates on three VMs | 20 min in total; interface away for at most 20 s at a time, an app with a folder once for 1:39 min |
 | Host switched off without warning | interface back after 44 s, an app with a folder after 1:39 min, in a second run 4:14 min |
 | Same, while writing to a database with two instances | 87 s without writes, none of 162 confirmed rows lost |
