@@ -108,6 +108,31 @@ test('Eine gesperrte Adresse hält einen gültigen Token nicht auf', db, async (
   await assert.rejects(userByApiToken(null, ip), /Zu viele falsche Tokens/);
 });
 
+test('Token „nur lesen“: sieht und kann nur, was nichts ändert', db, async () => {
+  const { user, token: full } = await newUser('lesen');
+  const token = await createApiToken(user.id, 'claude.ai', true);
+  assert.match(token, /^shipli_ro_[A-Za-z0-9_-]{43}$/);
+  // so prüfte Shipli bis Dezember 2026: ein älterer Stand muss ihn ablehnen, sonst hätte er dort alle Rechte
+  assert.doesNotMatch(token, /^shipli_[A-Za-z0-9_-]{43}$/);
+  assert.equal(await userByApiToken(`Bearer ${token.replace('ro_', '')}`), undefined);
+  assert.equal(await userByApiToken(`Bearer ${full.replace('shipli_', 'shipli_ro_')}`), undefined);
+  assert.deepEqual((await listApiTokens(user.id)).map((k) => [k.name, k.read_only, k.prefix]), [['test', false, full.slice(0, 12)], ['claude.ai', true, token.slice(0, 15)]]);
+
+  const project_id = await createProject(user, 'app', 'https://github.com/heroku/node-js-getting-started');
+  const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] };
+  assert.ok(tools.length > 5 && tools.every((t) => t.annotations.readOnlyHint));
+  assert.ok(!(await call(token, 'get_project', { project_id })).error);
+  const before = started.length;
+  for (const [name, args] of [['deploy', { project_id }], ['set_env', { project_id, key: 'X', value: 'y' }], ['stop_project', { project_id }]] as const) {
+    assert.doesNotMatch((await rpc(token, 'tools/call', { name, arguments: args })).body, /deployment_id|variables|"stopped/, name);
+    const { error, result } = (await modern(token, 'tools/call', { name, arguments: args })).body;
+    assert.ok(error || result.isError, name);
+  }
+  assert.equal(started.length, before);
+  const p = JSON.parse((await call(token, 'get_project', { project_id })).text);
+  assert.deepEqual([p.variables, p.stopped, p.last_deploy], [[], false, null]);
+});
+
 test('Genau diese Tools, kein Löschen', db, async () => {
   const { token } = await newUser('list');
   const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result;

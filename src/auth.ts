@@ -379,17 +379,19 @@ export async function adminContacts(): Promise<{ email: string; lang: string }[]
 
 // --- API-Tokens für MCP -----------------------------------------------------
 
-const API_TOKEN = /^shipli_[A-Za-z0-9_-]{43}$/;
+// „Nur lesen“ steht im Token selbst statt in einer Spalte: ein älteres Shipli (Update, Zurückrollen) kennt die Form nicht
+// und lehnt ihn ab, statt ihm alle Rechte zu geben. Wer „ro_“ wegnimmt, hat einen anderen Hash
+const API_TOKEN = /^shipli_(ro_)?[A-Za-z0-9_-]{43}$/;
 const MAX_TOKENS = 5;
 
-export type ApiToken = { id: number; name: string; prefix: string; created_at: Date; expires_at: Date; last_used_at: Date | null };
-export type TokenUser = User & { token_id: number };
+export type ApiToken = { id: number; name: string; prefix: string; read_only: boolean; created_at: Date; expires_at: Date; last_used_at: Date | null };
+export type TokenUser = User & { token_id: number; read_only: boolean };
 
 /** Gibt den Token einmal zurück; gespeichert werden nur Hash und Präfix. Gilt 90 Tage. */
-export async function createApiToken(userId: number, name: string): Promise<string> {
+export async function createApiToken(userId: number, name: string, readOnly = false): Promise<string> {
   name = name.trim();
   if (!name || name.length > 40) throw new Error('Name des Tokens: 1 bis 40 Zeichen, z. B. „laptop-claude“');
-  const token = `shipli_${newToken()}`;
+  const token = `shipli_${readOnly ? 'ro_' : ''}${newToken()}`;
   await sql.begin(async (tx) => {
     // FOR UPDATE: zwei gleichzeitige Formulare können die Grenze nicht gemeinsam überschreiten
     await tx`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
@@ -397,13 +399,13 @@ export async function createApiToken(userId: number, name: string): Promise<stri
       SELECT count(*)::int AS n FROM api_tokens WHERE user_id = ${userId} AND revoked_at IS NULL AND expires_at > now()`;
     if (n >= MAX_TOKENS) throw new Error(`Du hast schon ${MAX_TOKENS} Tokens. Widerrufe zuerst einen alten.`);
     await tx`INSERT INTO api_tokens (user_id, name, token_hash, prefix, expires_at)
-      VALUES (${userId}, ${name}, ${sha256(token)}, ${token.slice(0, 12)}, now() + interval '90 days')`;
+      VALUES (${userId}, ${name}, ${sha256(token)}, ${token.slice(0, readOnly ? 15 : 12)}, now() + interval '90 days')`;
   });
   return token;
 }
 
 export async function listApiTokens(userId: number): Promise<ApiToken[]> {
-  return sql<ApiToken[]>`SELECT id, name, prefix, created_at, expires_at, last_used_at FROM api_tokens
+  return sql<ApiToken[]>`SELECT id, name, prefix, length(prefix) > 12 AS read_only, created_at, expires_at, last_used_at FROM api_tokens
     WHERE user_id = ${userId} AND revoked_at IS NULL AND expires_at > now() ORDER BY created_at`;
 }
 
@@ -418,16 +420,16 @@ export async function revokeApiToken(userId: number, tokenId: number): Promise<v
 export async function userByApiToken(header: string | null, ip?: string, now = Date.now()): Promise<TokenUser | undefined> {
   // eigener Schlüssel, damit ein kaputter Agent nicht das Login-Formular derselben IP sperrt
   const key = ip && `mcp:${throttled(ip)}`;
-  const token = header?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? '';
-  const [user] = API_TOKEN.test(token)
-    ? await sql<TokenUser[]>`
+  const [token, readOnly] = header?.match(/^Bearer\s+(\S+)$/i)?.[1].match(API_TOKEN) ?? [];
+  const [user] = token
+    ? await sql<Omit<TokenUser, 'read_only'>[]>`
       WITH t AS (UPDATE api_tokens SET last_used_at = now()
         WHERE token_hash = ${sha256(token)} AND revoked_at IS NULL AND expires_at > now() RETURNING id, user_id)
       SELECT u.id, u.email, u.name, t.id AS token_id FROM t JOIN users u ON u.id = t.user_id WHERE u.suspended_at IS NULL`
     : [];
   // erst danach: alle User von claude.ai kommen von denselben Adressen, der abgelaufene Token von einem darf die anderen
   // nicht aussperren. Erraten lässt sich ein Token mit 256 Bit ohnehin nicht
-  if (user) return user;
+  if (user) return { ...user, read_only: !!readOnly };
   if (key && (await blocked(key, MAX_IP_FAILURES, now))) throw new Error('Zu viele falsche Tokens von dieser Adresse, warte 15 Minuten');
   if (header && key) await sql`INSERT INTO login_failures (key, at) VALUES (${key}, ${new Date(now)})`;
   return undefined;
