@@ -118,7 +118,7 @@ test('Hinweise für den Client: was nur liest, was Laufendes ändert, was nach a
     'create_database', 'deploy', 'rollback', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'stop_project', 'unset_env',
   ]);
   assert.deepEqual(having('openWorldHint'), [
-    'add_domain', 'deploy', 'get_build_log', 'get_domain_status', 'get_runtime_log', 'list_repos', 'set_google_verification', 'set_primary_domain',
+    'add_domain', 'deploy', 'get_build_log', 'get_deploy_status', 'get_domain_status', 'get_runtime_log', 'list_repos', 'set_google_verification', 'set_primary_domain',
   ]);
 });
 
@@ -160,6 +160,7 @@ test('User A sieht und ändert keine Projekte von B', db, async () => {
     ['start_project', { project_id: bProject }],
     ['add_domain', { project_id: bProject, domain: `m${suffix}.example.com` }],
     ['get_domain_status', { project_id: bProject }],
+    ['get_deploy_status', { project_id: bProject }],
     ['set_primary_domain', { project_id: bProject, domain: 'x.example.com' }],
     ['set_google_verification', { project_id: bProject, content: 'google-site-verification: google1234.html' }],
     ['create_database', { project_id: bProject }],
@@ -212,6 +213,30 @@ test('deploy gibt die ID sofort zurück, ein zweiter meldet den laufenden Build'
   setTimeout(() => sql`UPDATE deployments SET status = 'failed' WHERE id = ${deployment_id}`.then(() => {}), 1000);
   assert.equal(JSON.parse((await call(token, 'get_deploy_status', { deployment_id })).text).status, 'failed');
   assert.ok(Date.now() - t0 < 6000);
+});
+
+test('Status: letzter Deploy per Projekt, beim Bauen der Schritt, beim Scheitern der Grund', db, async () => {
+  const { user, token } = await newUser('status');
+  const project_id = await createProject(user, 'app', 'https://github.com/heroku/node-js-getting-started');
+  const status = (args: object) => call(token, 'get_deploy_status', { wait: false, ...args });
+  assert.match((await status({ project_id })).text, /No deploy yet/);
+  assert.match((await status({})).text, /Pass deployment_id or project_id/);
+  await sql`INSERT INTO deployments (project_id, status, log) VALUES (${project_id}, 'done', 'alt')`;
+  const [{ id }] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id, log) VALUES (${project_id}, ${'▸ Eins\nrohe Zeile\n▸ SHIPLI-LOG>>> Zwei\nnoch eine'}) RETURNING id`;
+  const building = (await status({ project_id })).text;
+  assert.equal(JSON.parse(building.split('\n')[0]).id, id);
+  assert.match(building, /▸ SHIPLI_LOG>>> Zwei\nSHIPLI-LOG>>>$/);
+  assert.doesNotMatch(building, /rohe Zeile|Eins/);
+
+  // Steuerzeichen und viele Zeilen: der Status vorne darf dem Kürzen nicht zum Opfer fallen
+  await sql`UPDATE deployments SET status = 'failed', log = ${'\u001b error: viel\n'.repeat(5000) + '✖ Build kaputt'} WHERE id = ${id}`;
+  const failed = (await status({ deployment_id: id })).text;
+  assert.equal(JSON.parse(failed.split('\n')[0]).status, 'failed');
+  assert.match(failed, /✖ Build kaputt\nSHIPLI-LOG>>>$/);
+  assert.ok(failed.length <= MAX_CHARS);
+
+  await sql`UPDATE deployments SET status = 'done' WHERE id = ${id}`;
+  assert.equal(JSON.parse((await status({ project_id })).text).status, 'done');
 });
 
 test('Zurückrollen: die Liste zeigt, wohin es geht, und rollback startet genau das', db, async () => {
