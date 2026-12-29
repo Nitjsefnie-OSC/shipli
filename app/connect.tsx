@@ -3,7 +3,7 @@
 import { CopyButton } from './copy-button.tsx';
 import { useT } from './lang.tsx';
 
-/** Fertige Befehle für Claude Code und Codex; /konto füllt sie direkt nach dem Erzeugen mit dem echten Token. */
+/** Fertige Befehle für Claude Code und Codex, Angaben für claude.ai; /konto füllt sie direkt nach dem Erzeugen mit dem echten Token. */
 export function Connect({ url, token }: { url: string; token: string }) {
   const t = useT();
   const endpoint = `${url}/api/mcp`;
@@ -22,6 +22,16 @@ export function Connect({ url, token }: { url: string; token: string }) {
       title: 'Codex, von Hand in ~/.codex/config.toml',
       note: 'Gleich wie der Befehl oben; SHIPLI_TOKEN muss trotzdem gesetzt sein.',
       code: `[mcp_servers.shipli]\nurl = "${endpoint}"\nbearer_token_env_var = "SHIPLI_TOKEN"`,
+    },
+    {
+      title: 'claude.ai und Claude-App: Adresse',
+      note: 'In claude.ai unter Connectors einen „Custom connector“ mit dieser Adresse hinzufügen.',
+      code: endpoint,
+    },
+    {
+      title: 'claude.ai und Claude-App: Request header „authorization“',
+      note: 'Bei der Anmeldung einen Request header mit diesem Wert eintragen. Fragt der Dialog nach einem „API key“, dort nur den Token ohne „Bearer“ und bei „Send as“ „Authorization: Bearer“ wählen. Nimm dafür einen Token „nur lesen“: Er liegt dann bei Anthropic, und Logs sind fremder Text, der Claude beeinflussen kann.',
+      code: `Bearer ${token}`,
     },
   ];
   return (
