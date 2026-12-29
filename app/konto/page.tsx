@@ -55,7 +55,7 @@ export default async function Konto({ searchParams }: { searchParams: Promise<{ 
       <section {...card(3)} id="tokens">
         <h2 className="label mb-1">{t('Tokens für Claude und Codex')}</h2>
         <p className="mb-4 text-sm text-muted">
-          {t('Ein Token gibt einem Agenten deine Rechte, ausser Löschen. Er gilt 90 Tage, höchstens 5 gleichzeitig.')} <a className="link" href="/verbinden">{t('So verbindest du ihn')}</a>
+          {t('Ein Token gibt einem Agenten deine Rechte, ausser Löschen. Er gilt 90 Tage, höchstens 5 gleichzeitig.')} {t('Mit „nur lesen“ sieht er Projekte, Deploys und Logs, kann aber nichts ändern.')} <a className="link" href="/verbinden">{t('So verbindest du ihn')}</a>
         </p>
         {tokens.length > 0 && (
           <div className="rows mb-4">
@@ -64,6 +64,7 @@ export default async function Konto({ searchParams }: { searchParams: Promise<{ 
                 <input type="hidden" name="tokenId" value={k.id} />
                 <strong className="min-w-32">{k.name}</strong>
                 <code className="text-muted">{k.prefix}…</code>
+                {k.read_only && <span>{t('nur lesen')}</span>}
                 <span className="text-muted">{t('zuletzt benutzt')} {date(k.last_used_at)}{t(', läuft ab')} {date(k.expires_at)}</span>
                 <Submit className="btn btn-sm ml-auto" busy={t('Wird widerrufen …')}>{t('Widerrufen')}</Submit>
               </form>

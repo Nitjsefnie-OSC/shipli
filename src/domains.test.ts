@@ -151,6 +151,7 @@ test('Prüfpfad: Traefik antwortet selbst auf 443, vor App und Weiterleitung', (
 const db = { skip: !process.env.DATABASE_URL && 'DATABASE_URL fehlt' };
 const suffix = randomBytes(3).toString('hex');
 after(async () => {
+  if (!process.env.DATABASE_URL) return;
   await sql`DELETE FROM users WHERE name LIKE ${'d' + suffix + '%'}`;
   await sql`DELETE FROM invites WHERE name LIKE ${'d' + suffix + '%'}`;
   await sql.end();

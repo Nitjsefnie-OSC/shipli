@@ -62,6 +62,14 @@ if systemctl list-unit-files multipathd.service >/dev/null 2>&1; then
   printf 'blacklist {\n  devnode "^sd[a-z0-9]+"\n}\n' | sudo tee /etc/multipath.conf >/dev/null
   sudo systemctl restart multipathd || true
 fi
-curl -sfL https://get.k3s.io | sudo INSTALL_K3S_VERSION=$K3S_VERSION sh -s - server
+# Beim Beitreten darf der erste Start scheitern: auf langsamen Platten ist die API-Adresse kurz weg, solange die erste
+# Node noch viel startet. systemd versucht es alle paar Sekunden wieder
+if ! curl -sfL https://get.k3s.io | sudo INSTALL_K3S_VERSION=$K3S_VERSION sh -s - server; then
+  systemctl cat k3s >/dev/null 2>&1 || exit 1
+  echo "k3s did not start right away, it tries again by itself (at most 10 min) …"
+  for _ in \$(seq 1 120); do systemctl is-active -q k3s && exit 0; sleep 5; done
+  sudo journalctl -u k3s --no-pager | grep level=fatal | tail -n 3 >&2
+  exit 1
+fi
 REMOTE
 echo "k3s installed on $ip ($mode)"

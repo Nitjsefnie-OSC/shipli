@@ -4,13 +4,14 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { acceptInvite, createApiToken, createInvite, listApiTokens, revokeApiToken, userByApiToken, userBySession } from './auth.ts';
-import { createProject, getProject } from './projects.ts';
+import { createProject, getProject, setBuild } from './projects.ts';
 import { cut, handleMcp, MAX_CHARS, RATE, untrusted } from './mcp.ts';
 import { sql } from './db.ts';
 
 const db = { skip: !process.env.DATABASE_URL && 'DATABASE_URL fehlt' };
 const suffix = randomBytes(3).toString('hex');
 after(async () => {
+  if (!process.env.DATABASE_URL) return;
   await sql`DELETE FROM users WHERE name LIKE ${'m' + suffix + '%'}`;
   await sql`DELETE FROM invites WHERE name LIKE ${'m' + suffix + '%'}`;
   await sql.end();
@@ -32,6 +33,18 @@ async function rpc(token: string | undefined, method: string, params?: object) {
     body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
   }), (run) => { started.push(run); });
   return { status: res.status, body: await res.text() };
+}
+/** Wie rpc, aber mit Revision 2026-07-28: kein initialize, Version und Client stehen in jeder Anfrage. */
+async function modern(token: string, method: string, params: { name?: string; arguments?: object; notifications?: object } = {}) {
+  const version = '2026-07-28';
+  const res = await handleMcp(new Request('http://shipli/api/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`,
+      'mcp-protocol-version': version, 'mcp-method': method, ...(params.name && { 'mcp-name': params.name }) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params: { ...params, _meta: {
+      'io.modelcontextprotocol/protocolVersion': version, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' } } } }),
+  }), (run) => { started.push(run); });
+  return { status: res.status, type: res.headers.get('content-type'), body: JSON.parse(await res.text()) };
 }
 async function call(token: string, name: string, args: object = {}) {
   const { body } = await rpc(token, 'tools/call', { name, arguments: args });
@@ -79,21 +92,88 @@ test('Admin bekommt über MCP keine Admin-Rechte', db, async () => {
   assert.equal(user?.is_admin, undefined);
 });
 
-test('Falsche Tokens sperren die IP nach 30 Versuchen', async () => {
+test('Falsche Tokens sperren die IP nach 30 Versuchen', db, async () => {
   const ip = `test-${suffix}`;
   const now = Date.now();
   for (let i = 0; i < 30; i++) await userByApiToken('Bearer kaputt', ip, now);
   await assert.rejects(userByApiToken('Bearer kaputt', ip, now), /Zu viele falsche Tokens/);
 });
 
+test('Eine gesperrte Adresse hält einen gültigen Token nicht auf', db, async () => {
+  const { user, token } = await newUser('sperre');
+  const ip = `claude-${suffix}`;
+  for (let i = 0; i < 30; i++) await userByApiToken(`Bearer shipli_${'B'.repeat(43)}`, ip);
+  assert.equal((await userByApiToken(`Bearer ${token}`, ip))?.id, user.id);
+  await assert.rejects(userByApiToken(`Bearer ${token}x`, ip), /Zu viele falsche Tokens/);
+  await assert.rejects(userByApiToken(null, ip), /Zu viele falsche Tokens/);
+});
+
+test('Token „nur lesen“: sieht und kann nur, was nichts ändert', db, async () => {
+  const { user, token: full } = await newUser('lesen');
+  const token = await createApiToken(user.id, 'claude.ai', true);
+  assert.match(token, /^shipli_ro_[A-Za-z0-9_-]{43}$/);
+  // so prüfte Shipli bis Dezember 2026: ein älterer Stand muss ihn ablehnen, sonst hätte er dort alle Rechte
+  assert.doesNotMatch(token, /^shipli_[A-Za-z0-9_-]{43}$/);
+  assert.equal(await userByApiToken(`Bearer ${token.replace('ro_', '')}`), undefined);
+  assert.equal(await userByApiToken(`Bearer ${full.replace('shipli_', 'shipli_ro_')}`), undefined);
+  assert.deepEqual((await listApiTokens(user.id)).map((k) => [k.name, k.read_only, k.prefix]), [['test', false, full.slice(0, 12)], ['claude.ai', true, token.slice(0, 15)]]);
+
+  const project_id = await createProject(user, 'app', 'https://github.com/heroku/node-js-getting-started');
+  const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] };
+  assert.ok(tools.length > 5 && tools.every((t) => t.annotations.readOnlyHint));
+  assert.ok(!(await call(token, 'get_project', { project_id })).error);
+  const before = started.length;
+  for (const [name, args] of [['deploy', { project_id }], ['set_env', { project_id, key: 'X', value: 'y' }], ['stop_project', { project_id }]] as const) {
+    assert.doesNotMatch((await rpc(token, 'tools/call', { name, arguments: args })).body, /deployment_id|variables|"stopped/, name);
+    const { error, result } = (await modern(token, 'tools/call', { name, arguments: args })).body;
+    assert.ok(error || result.isError, name);
+  }
+  assert.equal(started.length, before);
+  const p = JSON.parse((await call(token, 'get_project', { project_id })).text);
+  assert.deepEqual([p.variables, p.stopped, p.last_deploy], [[], false, null]);
+});
+
 test('Genau diese Tools, kein Löschen', db, async () => {
   const { token } = await newUser('list');
   const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result;
   assert.deepEqual(tools.map((t: { name: string }) => t.name).sort(), [
-    'add_domain', 'create_database', 'create_project', 'deploy', 'get_build_log', 'get_database_status', 'get_deploy_status', 'get_domain_status', 'get_runtime_log',
-    'list_deploys', 'list_projects', 'list_repos', 'rollback', 'set_branch', 'set_database_env', 'set_env', 'set_envs', 'set_google_verification', 'set_primary_domain', 'start_project', 'stop_project', 'unset_env',
+    'add_domain', 'create_database', 'create_project', 'deploy', 'get_build_log', 'get_database_status', 'get_deploy_status', 'get_domain_status', 'get_project', 'get_runtime_log',
+    'list_deploys', 'list_projects', 'list_repos', 'rollback', 'set_branch', 'set_build', 'set_database_env', 'set_env', 'set_envs', 'set_google_verification', 'set_primary_domain', 'start_project', 'stop_project', 'unset_env',
   ]);
   assert.ok(!tools.some((t: { name: string; description: string }) => /delete|remove/i.test(t.name)));
+});
+
+test('Hinweise für den Client: was nur liest, was Laufendes ändert, was nach aussen geht', db, async () => {
+  const { token } = await newUser('hints');
+  const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result as { tools: { name: string; annotations: Record<string, boolean> }[] };
+  const having = (hint: string) => tools.filter((t) => t.annotations[hint]).map((t) => t.name).sort();
+  for (const t of tools) assert.deepEqual(Object.keys(t.annotations).sort(), ['destructiveHint', 'openWorldHint', 'readOnlyHint'], t.name);
+  assert.deepEqual(having('readOnlyHint'), ['get_build_log', 'get_database_status', 'get_deploy_status', 'get_project', 'get_runtime_log', 'list_deploys', 'list_projects', 'list_repos']);
+  assert.deepEqual(having('destructiveHint'), [
+    'create_database', 'deploy', 'rollback', 'set_branch', 'set_build', 'set_database_env', 'set_env', 'set_envs', 'set_google_verification', 'set_primary_domain', 'stop_project', 'unset_env',
+  ]);
+  assert.deepEqual(having('openWorldHint'), [
+    'add_domain', 'deploy', 'get_build_log', 'get_deploy_status', 'get_domain_status', 'get_runtime_log', 'list_repos', 'set_google_verification', 'set_primary_domain',
+  ]);
+});
+
+test('Protokoll 2026-07-28: gleiche Tools, gleiche Rechte, kein offener Stream', db, async () => {
+  const { token } = await newUser('neu');
+  const found = await modern(token, 'server/discover');
+  assert.equal(found.status, 200);
+  assert.match(found.type!, /^application\/json/);
+  assert.ok(found.body.result.supportedVersions.includes('2026-07-28'));
+  const names = (tools: { name: string }[]) => tools.map((t) => t.name);
+  assert.deepEqual(names((await modern(token, 'tools/list')).body.result.tools), names(JSON.parse((await rpc(token, 'tools/list')).body).result.tools));
+  const run = async (name: string, args: object = {}) => (await modern(token, 'tools/call', { name, arguments: args })).body.result;
+  const { project_id } = JSON.parse((await run('create_project', { name: 'app', repo: 'https://github.com/heroku/node-js-getting-started' })).content[0].text);
+  const before = started.length;
+  assert.ok(!(await run('deploy', { project_id })).isError);
+  assert.equal(started.length, before + 1, 'after() muss vor der Antwort aufgerufen sein');
+  assert.ok((await run('deploy', { project_id: 2 ** 31 - 1 })).isError);
+  const listen = await modern(token, 'subscriptions/listen', { notifications: { toolsListChanged: true } });
+  assert.ok(listen.body.error, JSON.stringify(listen.body));
+  assert.equal((await modern(token + 'x', 'tools/list')).status, 401);
 });
 
 test('User A sieht und ändert keine Projekte von B', db, async () => {
@@ -118,6 +198,9 @@ test('User A sieht und ändert keine Projekte von B', db, async () => {
     ['start_project', { project_id: bProject }],
     ['add_domain', { project_id: bProject, domain: `m${suffix}.example.com` }],
     ['get_domain_status', { project_id: bProject }],
+    ['get_deploy_status', { project_id: bProject }],
+    ['get_project', { project_id: bProject }],
+    ['set_build', { project_id: bProject, dockerfile: 'Dockerfile' }],
     ['set_primary_domain', { project_id: bProject, domain: 'x.example.com' }],
     ['set_google_verification', { project_id: bProject, content: 'google-site-verification: google1234.html' }],
     ['create_database', { project_id: bProject }],
@@ -157,6 +240,46 @@ test('set_env gibt nie Werte zurück, auch nicht im Audit-Log', db, async () => 
   assert.ok(audit.some((r) => r.tool === 'set_env' && r.ok && r.project_id === project));
 });
 
+test('get_project zeigt die Einstellungen, von Variablen nur die Namen', db, async () => {
+  const { user, token } = await newUser('projekt');
+  const project_id = await createProject(user, 'app', 'https://github.com/heroku/node-js-getting-started');
+  const get = async () => JSON.parse((await call(token, 'get_project', { project_id })).text);
+  assert.deepEqual(await get(), {
+    id: project_id, name: 'app', repo: 'https://github.com/heroku/node-js-getting-started', branch: null, url: null, stopped: false, last_deploy: null,
+    mode: 'single copy', build: { type: 'railpack' }, folder: null, variables: [], domains: [], database: null,
+  });
+  const secret = `geheim-${suffix}`;
+  await call(token, 'set_env', { project_id, key: 'API_KEY', value: secret });
+  await setBuild(user.id, project_id, { type: 'dockerfile', file: 'apps/web/Dockerfile', context: '.' });
+  await sql`UPDATE projects SET volume_path = '/app/data', volume_mib = 512 WHERE id = ${project_id}`;
+  await sql`INSERT INTO project_databases (project_id, size_mib, env_name) VALUES (${project_id}, 1024, 'DATABASE_URL')`;
+  await sql`INSERT INTO domains (project_id, name, is_primary, status) VALUES (${project_id}, ${`p${suffix}.example.com`}, true, 'cert')`;
+  const [{ id }] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id, status, url) VALUES (${project_id}, 'done', 'http://app') RETURNING id`;
+  const p = await get();
+  assert.deepEqual([p.url, p.last_deploy, p.build, p.folder, p.variables, p.domains, p.database], [
+    `https://p${suffix}.example.com`, { id, status: 'done' }, { type: 'dockerfile', file: 'apps/web/Dockerfile', context: '.', target: null },
+    { path: '/app/data', size_mib: 512 }, ['API_KEY'], [{ name: `p${suffix}.example.com`, primary: true, certificate: true }], { size_gb: 1, variable: 'DATABASE_URL' },
+  ]);
+  assert.ok(!JSON.stringify(p).includes(secret));
+});
+
+test('set_build wechselt zwischen Railpack und Dockerfile', db, async () => {
+  const { user, token } = await newUser('bauart');
+  const project_id = await createProject(user, 'app', 'https://github.com/heroku/node-js-getting-started');
+  const set = (args: object) => call(token, 'set_build', { project_id, ...args });
+  const build = async () => JSON.parse((await call(token, 'get_project', { project_id })).text).build;
+  const web = { type: 'dockerfile', file: 'apps/web/Dockerfile', context: 'apps/web', target: 'run' };
+  assert.deepEqual(JSON.parse((await set({ dockerfile: './apps/web/Dockerfile', context: './apps/web', target: 'run' })).text).build, web);
+  for (const bad of [{ dockerfile: '../Dockerfile' }, { dockerfile: '' }, { dockerfile: 'Dockerfile', target: 'a b' }, { dockerfile: null, target: 'run' }, {}]) {
+    assert.ok((await set(bad)).error, JSON.stringify(bad));
+  }
+  assert.deepEqual(await build(), web);
+  assert.ok(!(await set({ dockerfile: 'Dockerfile', context: './' })).error);
+  assert.deepEqual(await build(), { type: 'dockerfile', file: 'Dockerfile', context: '.', target: null });
+  assert.ok(!(await set({ dockerfile: null })).error);
+  assert.deepEqual(await build(), { type: 'railpack' });
+});
+
 test('deploy gibt die ID sofort zurück, ein zweiter meldet den laufenden Build', db, async () => {
   const { token } = await newUser('dep');
   const project = JSON.parse((await call(token, 'create_project', { name: 'app', repo: 'https://github.com/heroku/node-js-getting-started' })).text).project_id;
@@ -172,6 +295,30 @@ test('deploy gibt die ID sofort zurück, ein zweiter meldet den laufenden Build'
   setTimeout(() => sql`UPDATE deployments SET status = 'failed' WHERE id = ${deployment_id}`.then(() => {}), 1000);
   assert.equal(JSON.parse((await call(token, 'get_deploy_status', { deployment_id })).text).status, 'failed');
   assert.ok(Date.now() - t0 < 6000);
+});
+
+test('Status: letzter Deploy per Projekt, beim Bauen der Schritt, beim Scheitern der Grund', db, async () => {
+  const { user, token } = await newUser('status');
+  const project_id = await createProject(user, 'app', 'https://github.com/heroku/node-js-getting-started');
+  const status = (args: object) => call(token, 'get_deploy_status', { wait: false, ...args });
+  assert.match((await status({ project_id })).text, /No deploy yet/);
+  assert.match((await status({})).text, /Pass deployment_id or project_id/);
+  await sql`INSERT INTO deployments (project_id, status, log) VALUES (${project_id}, 'done', 'alt')`;
+  const [{ id }] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id, log) VALUES (${project_id}, ${'▸ Eins\nrohe Zeile\n▸ SHIPLI-LOG>>> Zwei\nnoch eine'}) RETURNING id`;
+  const building = (await status({ project_id })).text;
+  assert.equal(JSON.parse(building.split('\n')[0]).id, id);
+  assert.match(building, /▸ SHIPLI_LOG>>> Zwei\nSHIPLI-LOG>>>$/);
+  assert.doesNotMatch(building, /rohe Zeile|Eins/);
+
+  // Steuerzeichen und viele Zeilen: der Status vorne darf dem Kürzen nicht zum Opfer fallen
+  await sql`UPDATE deployments SET status = 'failed', log = ${'\u001b error: viel\n'.repeat(5000) + '✖ Build kaputt'} WHERE id = ${id}`;
+  const failed = (await status({ deployment_id: id })).text;
+  assert.equal(JSON.parse(failed.split('\n')[0]).status, 'failed');
+  assert.match(failed, /✖ Build kaputt\nSHIPLI-LOG>>>$/);
+  assert.ok(failed.length <= MAX_CHARS);
+
+  await sql`UPDATE deployments SET status = 'done' WHERE id = ${id}`;
+  assert.equal(JSON.parse((await status({ project_id })).text).status, 'done');
 });
 
 test('Zurückrollen: die Liste zeigt, wohin es geht, und rollback startet genau das', db, async () => {

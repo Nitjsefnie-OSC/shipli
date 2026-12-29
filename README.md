@@ -55,7 +55,7 @@ What this does not cover: one VM has no failover (it can [grow to three](#after-
 - Redirect between `www` and the apex domain with one click
 - Google Search Console verification by uploading the HTML file
 - CPU, RAM, storage and project limits per user, monitoring for the admin, usage page for each user
-- An MCP server, so Claude Code or Codex can create projects and databases, deploy, roll back and read logs with a user's token
+- An MCP server, so Claude Code or Codex can create projects and databases, deploy, roll back and read logs with a user's token; claude.ai can connect too, best with a read-only token
 
 Not included on purpose: other databases than Postgres, billing, CDN, preview deployments, teams.
 
@@ -277,7 +277,7 @@ Needs Docker, k3d and Node 24.
 ```sh
 k3d registry create shipli-registry --port 127.0.0.1:5111 --image ghcr.io/project-zot/zot:v2.1.22
 k3d cluster create shipli --registry-use k3d-shipli-registry:5111 -p "8080:80@loadbalancer"
-docker run -d --name shipli-dev-db -p 127.0.0.1:5433:5432 -e POSTGRES_USER=shipli -e POSTGRES_PASSWORD=shipli -e POSTGRES_DB=shipli postgres:17-alpine
+docker run -d --name shipli-dev-db -p 127.0.0.1:5433:5432 -e POSTGRES_USER=shipli -e POSTGRES_PASSWORD=shipli -e POSTGRES_DB=shipli postgres:18-alpine
 printf 'DATABASE_URL=postgres://shipli:shipli@127.0.0.1:5433/shipli\nSHIPLI_HTTP_PORT=8080\n' > .env.local
 npm install
 npm run db:init

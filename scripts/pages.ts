@@ -1,0 +1,167 @@
+// Fragt jede Seite und jede Route unter app/ beim fertig gebauten Server ab: ohne Login, als User, als Admin und mit dem
+// Projekt eines anderen Users. Eine neue Seite ist von selbst dabei. Aufruf: npm run test:pages (Postgres, kein Cluster)
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createHmac, randomBytes } from 'node:crypto';
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { acceptInvite, createInvite, userBySession } from '../src/auth.ts';
+import { githubAt, seal } from '../src/crypt.ts';
+import { sql } from '../src/db.ts';
+import { createProject } from '../src/projects.ts';
+
+// ohne Login erreichbar. Wer hier etwas einträgt, macht es für das ganze Internet auf
+const PUBLIC_PAGES = ['/invite/[token]', '/login', '/mails/[token]', '/passwort', '/passwort/[token]', '/registrieren'];
+const PUBLIC_ROUTES = ['/api/google/[file]'];
+
+const suffix = randomBytes(3).toString('hex');
+const repo = `https://github.com/shipli-test/${suffix}`;
+const urls = (pattern: string) => globSync(pattern, { cwd: 'app' }).map((f) => `/${f.replace(/\/?(page\.tsx|route\.ts)$/, '')}`).sort();
+const pages = urls('**/page.tsx');
+const routes = urls('**/route.ts').flatMap((path) =>
+  [...readFileSync(`app${path}/route.ts`, 'utf8').matchAll(/^export (?:async function|const) (GET|POST|PUT|PATCH|DELETE)\b/gm)].map((m) => ({ path, method: m[1] })));
+
+type Account = { id: number; cookie: string; project: number; deployment: number };
+// ein leerer Cluster: nie der, der auf diesem Rechner eingerichtet ist
+const cluster = createServer((_req, res) => void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"items":[]}'));
+const dir = mkdtempSync(join(tmpdir(), 'shipli-pages-'));
+let base = '';
+let server: ChildProcess;
+let output = '';
+let anna: Account;
+let bruno: Account;
+let admin: Account;
+
+async function account(tag: string, isAdmin = false): Promise<Account> {
+  const name = `s${suffix}-${tag}`;
+  const session = await acceptInvite(await createInvite(`${name}@example.com`, name, isAdmin), 'langes-passwort');
+  const user = (await userBySession(session))!;
+  const project = await createProject(user, `app-${tag}`, repo);
+  await sql`INSERT INTO project_env (project_id, key, value) VALUES (${project}, ${`KEY_${tag.toUpperCase()}`}, 'x')`;
+  const [d] = await sql<{ id: number }[]>`INSERT INTO deployments (project_id, status, sha, log) VALUES (${project}, 'failed', ${'a'.repeat(40)}, ${`log-von-${tag}`}) RETURNING id`;
+  return { id: user.id, cookie: `__Host-shipli_session=${session}`, project, deployment: d.id };
+}
+
+/** Setzt für [id] das Projekt oder den Deploy von owner ein, für andere Platzhalter einen Wert, den es nicht gibt. */
+const fill = (path: string, owner: Account) => path
+  .replace('/deployments/[id]', `/deployments/${owner.deployment}`).replace('[id]', String(owner.project)).replace(/\[\w+\]/g, 'gibt-es-nicht');
+
+const get = (path: string, as?: Account, method = 'GET', lang = 'de') => fetch(base + path, {
+  method, redirect: 'manual', headers: { cookie: [as?.cookie, `lang=${lang}`].filter(Boolean).join('; ') }, signal: AbortSignal.timeout(15_000),
+});
+const target = (res: Response) => new URL(res.headers.get('location') ?? '', base).pathname;
+
+const listen = (s: Server) => new Promise<number>((r) => s.listen(0, '127.0.0.1', () => r((s.address() as AddressInfo).port)));
+
+before(async () => {
+  // der Server bekommt einen Port, der gerade noch frei war
+  const probe = createServer();
+  const port = await listen(probe);
+  await new Promise((r) => probe.close(r));
+  base = `http://127.0.0.1:${port}`;
+  const KUBECONFIG = join(dir, 'config');
+  writeFileSync(KUBECONFIG, JSON.stringify({
+    apiVersion: 'v1', kind: 'Config', 'current-context': 'test', users: [{ name: 'test', user: {} }],
+    clusters: [{ name: 'test', cluster: { server: `http://127.0.0.1:${await listen(cluster)}`, 'insecure-skip-tls-verify': true } }], contexts: [{ name: 'test', context: { cluster: 'test', user: 'test' } }],
+  }));
+  [anna, bruno, admin] = [await account('anna'), await account('bruno'), await account('chef', true)];
+  server = spawn(process.execPath, ['.next/standalone/server.js'], {
+    env: { ...process.env, NODE_ENV: 'production', PORT: String(port), HOSTNAME: '127.0.0.1', SHIPLI_METRICS: 'off', KUBECONFIG, SHIPLI_SMTP_URL: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  for (const stream of [server.stdout!, server.stderr!]) stream.on('data', (chunk) => { output += chunk; });
+  for (let i = 0; i < 100; i++) {
+    if (await fetch(`${base}/login`).then((r) => r.ok, () => false)) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Der Server startet nicht:\n${output}`);
+});
+
+after(async () => {
+  server?.kill();
+  cluster.closeAllConnections();
+  cluster.close();
+  rmSync(dir, { recursive: true });
+  await sql`DELETE FROM users WHERE name LIKE ${`s${suffix}-%`}`;
+  await sql`DELETE FROM invites WHERE name LIKE ${`s${suffix}-%`}`;
+  await sql.end();
+});
+
+test('ohne Login: nur die öffentlichen Seiten, alles andere führt zum Login', async () => {
+  assert.ok(pages.length >= 10 && routes.length >= 10, `${pages.length} Seiten, ${routes.length} Routen gefunden`);
+  for (const page of pages) {
+    const res = await get(fill(page, anna));
+    if (PUBLIC_PAGES.includes(page)) assert.equal(res.status, 200, page);
+    else assert.deepEqual([res.status, target(res)], [307, '/login'], page);
+  }
+  for (const { path, method } of routes) {
+    if (PUBLIC_ROUTES.includes(path)) continue;
+    const res = await get(fill(path, anna), undefined, method);
+    const denied = [401, 403, 404].includes(res.status) || ([303, 307].includes(res.status) && target(res) === '/login');
+    assert.ok(denied, `${method} ${path} antwortet ohne Login mit ${res.status}`);
+  }
+});
+
+test('jede Seite lädt, auf Deutsch und Englisch', async () => {
+  for (const [lang, locale] of [['de', 'de-CH'], ['en', 'en']]) {
+    for (const page of pages) {
+      // führt ohne state von GitHub weiter
+      const path = fill(page, admin) + (page === '/github/erstellen' ? `?state=${'x'.repeat(32)}` : '');
+      const res = await get(path, admin, 'GET', lang);
+      assert.equal(res.status, 200, `${page} (${lang})\n${output.slice(-2000)}`);
+      assert.match(await res.text(), new RegExp(`<html lang="${locale}`), page);
+    }
+  }
+});
+
+test('jeder Reiter eines Projekts lädt', async () => {
+  const html = await (await get(`/projects/${anna.project}`, anna)).text();
+  const tabs = new Set([...html.matchAll(/[?&](?:amp;)?tab=(\w+)/g)].map((m) => m[1]));
+  assert.ok(tabs.size >= 5, [...tabs].join());
+  for (const tab of tabs) {
+    const res = await get(`/projects/${anna.project}?tab=${tab}`, anna);
+    assert.equal(res.status, 200, `${tab}\n${output.slice(-2000)}`);
+  }
+});
+
+test('Admin-Seiten gibt es für andere User nicht', async () => {
+  for (const page of pages.filter((p) => p.startsWith('/admin'))) assert.equal((await get(page, anna)).status, 404, page);
+  assert.equal((await get('/api/metrics/nodes', anna)).status, 404);
+  assert.equal((await get('/api/metrics/nodes', admin)).status, 200);
+});
+
+test('das Projekt eines anderen Users ist über keine Adresse zu sehen', async () => {
+  const mine = [...pages.map((path) => ({ path, method: 'GET' })), ...routes].filter((r) => r.path.includes('[id]'));
+  assert.ok(mine.length >= 4);
+  for (const { path, method } of mine) {
+    const res = await get(fill(path, bruno), anna, method);
+    assert.ok([303, 307, 404].includes(res.status), `${method} ${path} antwortet mit ${res.status}`);
+    assert.doesNotMatch(await res.text() + res.headers.get('location'), /bruno/i, path);
+  }
+  // Gegenprobe: dem Besitzer zeigen dieselben Adressen etwas
+  assert.match(await (await get(`/projects/${bruno.project}`, bruno)).text(), /app-bruno/);
+  assert.match(await (await get(`/api/deployments/${bruno.deployment}`, bruno)).text(), /log-von-bruno/);
+});
+
+test('Webhook: nur mit Signatur, nur der Standard-Branch, nur Projekte des Users dieser App', async () => {
+  const appId = 1_000_000 + randomBytes(3).readUIntBE(0, 3);
+  await sql`INSERT INTO github_apps (user_id, app_id, slug, html_url, pem, webhook_secret)
+    VALUES (${anna.id}, ${appId}, 'x', 'https://github.com/apps/x', ${seal('x', githubAt(anna.id, 'pem'))}, ${seal('geheim', githubAt(anna.id, 'webhook_secret'))})`;
+  const push = (branch: string, secret = 'geheim') => {
+    const body = JSON.stringify({ ref: `refs/heads/${branch}`, after: 'b'.repeat(40), repository: { full_name: `shipli-test/${suffix}`, default_branch: 'main' } });
+    const signature = `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+    return fetch(`${base}/api/github/webhook`, { method: 'POST', body, headers: { 'x-github-event': 'push', 'x-github-hook-installation-target-id': String(appId), 'x-hub-signature-256': signature } });
+  };
+  const deploys = async (a: Account) => (await sql`SELECT count(*)::int AS n FROM deployments WHERE project_id = ${a.project}`)[0].n;
+  assert.equal((await push('main', 'falsch')).status, 401);
+  assert.equal((await push('anderer')).status, 204);
+  assert.equal(await deploys(anna), 1);
+  const res = await push('main');
+  assert.equal(res.status, 202);
+  assert.equal((await res.json()).deployments.length, 1);
+  assert.deepEqual([await deploys(anna), await deploys(bruno)], [2, 1]);
+});
