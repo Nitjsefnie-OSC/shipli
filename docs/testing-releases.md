@@ -40,14 +40,14 @@ Install the test version with the command from its release notes.
 2. **Interrupt it:** switch a host off in the middle. `shipli status` has to name the step and the next command, and `shipli install` has to continue there.
 3. **Use it:** deploy an app without a Dockerfile (Railpack), one with a Dockerfile, a database, a persistent folder. Push, roll back.
 4. **Backup:** set `SHIPLI_BACKUP_TARGET` to the NFS share, run `shipli update <version>`, wait for the first backup.
-5. **Restore:** a folder and a database in the interface, then `shipli restore shipli-db`, then `shipli restore all` on new VMs.
+5. **Restore:** write a mark into a folder and a database, back up, change the mark, and restore both in the interface. Then `shipli restore shipli-db`, then `shipli restore all` on new VMs. Look at the marks each time: a restore that reports success can still have brought back the wrong data.
 6. **Update:** from the last release to the test version. Apps have to keep running.
 7. **Servers:** `shipli update-nodes`. Then switch off the host with the primary database and write to a database meanwhile: no confirmed row may be missing.
 8. **Walls:** `infra/isolation-test.sh`.
 
 ## Results
 
-December 2026, three Proxmox VE 9.3 hosts as described above, one Shipli VM on each (4 cores, 8 GB, 60 GB), v0.4.1-rc.2 and v0.4.2-rc.1:
+December 2026, three Proxmox VE 9.3 hosts as described above, one Shipli VM on each (4 cores, 8 GB, 60 GB), v0.4.1-rc.2 and v0.4.2-rc.1 to rc.3:
 
 | Test | Result |
 |---|---|
@@ -61,14 +61,16 @@ December 2026, three Proxmox VE 9.3 hosts as described above, one Shipli VM on e
 | Same, while writing to a database with two instances | 87 s without writes, none of 162 confirmed rows lost |
 | Restore from the NAS: folder, database, Shipli's own database | 1:13 min, 1:46 min, 2:11 min |
 | Undo the restore of Shipli's database | 1:29 min, apps kept running |
+| New VMs from the backups, two projects | install 24 min, Shipli's own database 2:29 min, `shipli restore all` 3:25 min, both apps built again 11 min later; folder and database with the right content |
 | Isolation test | everything as expected |
 | Disk filled to 87 % | alarm after 15 min |
 
-What the first round found, all fixed before the release:
+What it found, all fixed before the release:
 
 - The VM kept the lock of the installer that had started it. After that, `shipli status` said "is working on" for good and every other command refused to start.
 - The installer gave up when k3s did not join at the first attempt, which happens on slow disks.
 - The last window of the installer covered the hints of the check before it.
+- On new VMs, `shipli restore all` reported success but brought back a database from before an earlier restore. Longhorn keeps backing up the replaced volume for seven days. Shipli's own database, itself from an older backup, no longer knew that it was replaced, or did not know the new volume at all.
 
 ## Clean up
 
