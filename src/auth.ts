@@ -418,17 +418,19 @@ export async function revokeApiToken(userId: number, tokenId: number): Promise<v
 export async function userByApiToken(header: string | null, ip?: string, now = Date.now()): Promise<TokenUser | undefined> {
   // eigener Schlüssel, damit ein kaputter Agent nicht das Login-Formular derselben IP sperrt
   const key = ip && `mcp:${throttled(ip)}`;
-  if (key && (await blocked(key, MAX_IP_FAILURES, now))) throw new Error('Zu viele falsche Tokens von dieser Adresse, warte 15 Minuten');
-  if (!header) return undefined;
-  const token = header.match(/^Bearer\s+(\S+)$/i)?.[1] ?? '';
+  const token = header?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? '';
   const [user] = API_TOKEN.test(token)
     ? await sql<TokenUser[]>`
       WITH t AS (UPDATE api_tokens SET last_used_at = now()
         WHERE token_hash = ${sha256(token)} AND revoked_at IS NULL AND expires_at > now() RETURNING id, user_id)
       SELECT u.id, u.email, u.name, t.id AS token_id FROM t JOIN users u ON u.id = t.user_id WHERE u.suspended_at IS NULL`
     : [];
-  if (!user && key) await sql`INSERT INTO login_failures (key, at) VALUES (${key}, ${new Date(now)})`;
-  return user;
+  // erst danach: alle User von claude.ai kommen von denselben Adressen, der abgelaufene Token von einem darf die anderen
+  // nicht aussperren. Erraten lässt sich ein Token mit 256 Bit ohnehin nicht
+  if (user) return user;
+  if (key && (await blocked(key, MAX_IP_FAILURES, now))) throw new Error('Zu viele falsche Tokens von dieser Adresse, warte 15 Minuten');
+  if (header && key) await sql`INSERT INTO login_failures (key, at) VALUES (${key}, ${new Date(now)})`;
+  return undefined;
 }
 
 export type UserOverview = { id: number; name: string; email: string; is_admin: boolean; created_at: Date; suspended_at: Date | null; projects: number };

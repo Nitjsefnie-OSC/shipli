@@ -99,6 +99,15 @@ test('Falsche Tokens sperren die IP nach 30 Versuchen', db, async () => {
   await assert.rejects(userByApiToken('Bearer kaputt', ip, now), /Zu viele falsche Tokens/);
 });
 
+test('Eine gesperrte Adresse hält einen gültigen Token nicht auf', db, async () => {
+  const { user, token } = await newUser('sperre');
+  const ip = `claude-${suffix}`;
+  for (let i = 0; i < 30; i++) await userByApiToken(`Bearer shipli_${'B'.repeat(43)}`, ip);
+  assert.equal((await userByApiToken(`Bearer ${token}`, ip))?.id, user.id);
+  await assert.rejects(userByApiToken(`Bearer ${token}x`, ip), /Zu viele falsche Tokens/);
+  await assert.rejects(userByApiToken(null, ip), /Zu viele falsche Tokens/);
+});
+
 test('Genau diese Tools, kein Löschen', db, async () => {
   const { token } = await newUser('list');
   const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result;
