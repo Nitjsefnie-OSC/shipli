@@ -52,7 +52,7 @@ shipli_db() {
   export SHIPLI_RESTORE_WITHOUT_DUMP=${SHIPLI_RESTORE_WITHOUT_DUMP:-} SHIPLI_RESTORE_SOURCE='emptyDir: {}' SHIPLI_RESTORE_FILES='/dumps/before-restore-*.dump'
   if [ "$when" != undo ]; then
     list=$(dumps)
-    [ -n "$list" ] || die "no backup of the database dump found yet (a new cluster needs a few minutes to read the S3 bucket)"
+    [ -n "$list" ] || die "no backup of the database dump found yet (a new cluster needs a few minutes to read the backup target)"
     if [ -z "$when" ]; then
       cut -f1,2 <<<"$list"
       echo "Restore one with: shipli restore shipli-db <time>"

@@ -57,7 +57,7 @@ export function Backups({ projectId, project, kind, enabled, exists, backups, in
     starten: t('Startet mit dem Stand aus dem Backup …'),
     zurueck: t('Gescheitert, der bisherige Stand kommt zurück …'),
   };
-  const none = !enabled ? t('Auf diesem Shipli sind keine Backups eingerichtet. Der Admin schaltet sie mit einem S3-Ziel ein.')
+  const none = !enabled ? t('Auf diesem Shipli sind keine Backups eingerichtet. Der Admin schaltet sie ein, auf ein NAS oder in einen S3-Bucket.')
     : !backups.length ? t('Noch keines. Das erste entsteht zur nächsten vollen Stunde und steht einige Minuten später hier.')
       : !exists ? (kind === 'folder' ? t('Es gibt noch Backups eines früheren Ordners. Lege zuerst wieder einen Ordner an, dann kannst du sie zurückholen.')
         : t('Es gibt noch Backups einer früheren Datenbank. Lege zuerst wieder eine Datenbank an, dann kannst du sie zurückholen.')) : undefined;

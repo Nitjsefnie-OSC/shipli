@@ -172,7 +172,7 @@ const STEPS: Record<Step, (k: Clients, job: Job, now: number) => Promise<Step | 
     // Shipli hat das schon geprüft. Hier nochmals und an Longhorns eigenen Angaben: sonst holte ein kompromittiertes Shipli
     // über einen gefälschten Eintrag die eigene Datenbank von Shipli oder zot in einen User-Namespace
     const backup = await find(k.custom.getNamespacedCustomObject({ ...LONGHORN, plural: 'backups', name: job.source }) as Promise<LonghornBackup>);
-    // im neuen Cluster liest Longhorn die Liste erst nach und nach aus S3
+    // im neuen Cluster liest Longhorn die Liste erst nach und nach vom Ziel
     if (!backup) return job.state.spent! > 2 * MIN ? stop('Dieses Backup gibt es nicht mehr, wähle ein anderes') : undefined;
     const [owned] = await sql`SELECT 1 FROM project_volumes WHERE volume = ${backup.status?.volumeName ?? ''} AND project_id = ${job.project_id} AND kind = ${job.kind}`;
     if (!owned || !belongsTo(backup, job.user, job.project, job.kind)) throw new Stop('Dieses Backup gehört nicht zu diesem Projekt');

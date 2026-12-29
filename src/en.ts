@@ -841,7 +841,7 @@ export const EN: Record<string, string> = {
   'Backups': 'Backups',
   'Longhorn sichert stündlich (24 Stände) und täglich (14 Stände). Beim Zurückholen steht die App einige Minuten. Alles, was seit dem Backup dazukam, ist danach weg; der Stand von vorher bleibt sieben Tage hier in der Liste.':
     'Longhorn saves hourly (24 versions) and daily (14 versions). While a backup is restored, the app is down for a few minutes. Everything added since the backup is gone afterwards; the data from before stays in this list for seven days.',
-  'Auf diesem Shipli sind keine Backups eingerichtet. Der Admin schaltet sie mit einem S3-Ziel ein.': 'This Shipli has no backups set up. The admin turns them on with an S3 target.',
+  'Auf diesem Shipli sind keine Backups eingerichtet. Der Admin schaltet sie ein, auf ein NAS oder in einen S3-Bucket.': 'This Shipli has no backups set up. The admin turns them on, to a NAS or an S3 bucket.',
   'Noch keines. Das erste entsteht zur nächsten vollen Stunde und steht einige Minuten später hier.': 'None yet. The first one is made at the next full hour and appears here a few minutes later.',
   'Es gibt noch Backups eines früheren Ordners. Lege zuerst wieder einen Ordner an, dann kannst du sie zurückholen.': 'There are still backups of an earlier folder. Create a folder again first, then you can restore them.',
   'Es gibt noch Backups einer früheren Datenbank. Lege zuerst wieder eine Datenbank an, dann kannst du sie zurückholen.': 'There are still backups of an earlier database. Create a database again first, then you can restore them.',

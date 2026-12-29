@@ -25,5 +25,5 @@ await sql.begin(async (tx) => {
     if (pem !== r.pem || secret !== r.webhook_secret) await tx`UPDATE github_apps SET pem = ${pem}, webhook_secret = ${secret} WHERE user_id = ${r.user_id}`;
   }
 });
-console.log(open ? `${changed} Werte entschlüsselt` : process.env.SHIPLI_DATA_KEY ? `${changed} Werte verschlüsselt` : 'SHIPLI_DATA_KEY fehlt, Werte bleiben im Klartext');
+console.log(open ? `${changed} values decrypted` : process.env.SHIPLI_DATA_KEY ? `${changed} values encrypted` : 'SHIPLI_DATA_KEY is missing, values stay in plain text');
 await sql.end();
