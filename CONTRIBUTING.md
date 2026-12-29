@@ -34,6 +34,17 @@ The same runs on every pull request, and the image is built, started and updated
 - **`infra/` and `install/`:** describe how you tested the change. The maintainer runs the installer on real VMs before each release.
 - **New dependencies:** only if there is no reasonable way without them.
 
+## Versions
+
+| Version | When |
+|---|---|
+| `0.4.x` | The normal case: fixes and improvements. `shipli update` is all it takes. |
+| `0.x.0` | A big rebuild, or the admin has to do something for the update (say, move data). The release notes say what. |
+| `1.0.0` | Shipli has run stable for a longer time, also for other people. |
+| `0.4.1-rc.1` | A test version before a release. |
+
+Every release is first published as a test version and installed on real Proxmox hosts. Test versions are marked as "pre-release" on GitHub, so neither the install link nor `shipli update` picks them. To install one, name it: `SHIPLI_VERSION=v0.4.1-rc.1` before the install command, or `shipli update v0.4.1-rc.1`. Release tags are never moved; if a test version has a bug, the next one is `-rc.2`.
+
 ## AI tools
 
 They are welcome; parts of Shipli were written with Claude Code. [AGENTS.md](AGENTS.md) and the guides in [`.claude/skills`](.claude/skills) tell an agent how this repo works: starting it locally, adding a feature, writing a test, reviewing a change. They read well without an agent too. You are responsible for what you submit: read it, run it, and be able to explain it. PRs that nobody has tried out get closed.
