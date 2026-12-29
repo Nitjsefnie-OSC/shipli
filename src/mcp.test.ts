@@ -96,6 +96,20 @@ test('Genau diese Tools, kein Löschen', db, async () => {
   assert.ok(!tools.some((t: { name: string; description: string }) => /delete|remove/i.test(t.name)));
 });
 
+test('Hinweise für den Client: was nur liest, was Laufendes ändert, was nach aussen geht', db, async () => {
+  const { token } = await newUser('hints');
+  const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result as { tools: { name: string; annotations: Record<string, boolean> }[] };
+  const having = (hint: string) => tools.filter((t) => t.annotations[hint]).map((t) => t.name).sort();
+  for (const t of tools) assert.deepEqual(Object.keys(t.annotations).sort(), ['destructiveHint', 'openWorldHint', 'readOnlyHint'], t.name);
+  assert.deepEqual(having('readOnlyHint'), ['get_build_log', 'get_database_status', 'get_deploy_status', 'get_runtime_log', 'list_deploys', 'list_projects', 'list_repos']);
+  assert.deepEqual(having('destructiveHint'), [
+    'create_database', 'deploy', 'rollback', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'stop_project', 'unset_env',
+  ]);
+  assert.deepEqual(having('openWorldHint'), [
+    'add_domain', 'deploy', 'get_build_log', 'get_domain_status', 'get_runtime_log', 'list_repos', 'set_google_verification', 'set_primary_domain',
+  ]);
+});
+
 test('User A sieht und ändert keine Projekte von B', db, async () => {
   const a = await newUser('a');
   const b = await newUser('b');
