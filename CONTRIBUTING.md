@@ -23,7 +23,7 @@ Deploying an app needs a cluster on top. [Development](README.md#development) in
 
 ```sh
 npx tsc --noEmit
-npm test
+npm test             # updates the schema of the test database first
 ```
 
 The same runs on every pull request, and the image is built, started and updated from the last release (`scripts/image-test.sh <image>`). A pull request can only be merged once the `test` check is green. New logic needs a test; look at the `*.test.ts` file next to the code.
