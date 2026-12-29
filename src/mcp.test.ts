@@ -33,6 +33,18 @@ async function rpc(token: string | undefined, method: string, params?: object) {
   }), (run) => { started.push(run); });
   return { status: res.status, body: await res.text() };
 }
+/** Wie rpc, aber mit Revision 2026-07-28: kein initialize, Version und Client stehen in jeder Anfrage. */
+async function modern(token: string, method: string, params: { name?: string; arguments?: object; notifications?: object } = {}) {
+  const version = '2026-07-28';
+  const res = await handleMcp(new Request('http://shipli/api/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`,
+      'mcp-protocol-version': version, 'mcp-method': method, ...(params.name && { 'mcp-name': params.name }) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params: { ...params, _meta: {
+      'io.modelcontextprotocol/protocolVersion': version, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' } } } }),
+  }), (run) => { started.push(run); });
+  return { status: res.status, type: res.headers.get('content-type'), body: JSON.parse(await res.text()) };
+}
 async function call(token: string, name: string, args: object = {}) {
   const { body } = await rpc(token, 'tools/call', { name, arguments: args });
   const { result } = JSON.parse(body);
@@ -108,6 +120,24 @@ test('Hinweise für den Client: was nur liest, was Laufendes ändert, was nach a
   assert.deepEqual(having('openWorldHint'), [
     'add_domain', 'deploy', 'get_build_log', 'get_domain_status', 'get_runtime_log', 'list_repos', 'set_google_verification', 'set_primary_domain',
   ]);
+});
+
+test('Protokoll 2026-07-28: gleiche Tools, gleiche Rechte, kein offener Stream', db, async () => {
+  const { token } = await newUser('neu');
+  const found = await modern(token, 'server/discover');
+  assert.equal(found.status, 200);
+  assert.ok(found.body.result.supportedVersions.includes('2026-07-28'));
+  const names = (tools: { name: string }[]) => tools.map((t) => t.name);
+  assert.deepEqual(names((await modern(token, 'tools/list')).body.result.tools), names(JSON.parse((await rpc(token, 'tools/list')).body).result.tools));
+  const run = async (name: string, args: object = {}) => (await modern(token, 'tools/call', { name, arguments: args })).body.result;
+  const { project_id } = JSON.parse((await run('create_project', { name: 'app', repo: 'https://github.com/heroku/node-js-getting-started' })).content[0].text);
+  const before = started.length;
+  assert.ok(!(await run('deploy', { project_id })).isError);
+  assert.equal(started.length, before + 1, 'after() muss vor der Antwort aufgerufen sein');
+  assert.ok((await run('deploy', { project_id: 2 ** 31 - 1 })).isError);
+  const listen = await modern(token, 'subscriptions/listen', { notifications: { toolsListChanged: true } });
+  assert.ok(listen.body.error, JSON.stringify(listen.body));
+  assert.equal((await modern(token + 'x', 'tools/list')).status, 401);
 });
 
 test('User A sieht und ändert keine Projekte von B', db, async () => {
