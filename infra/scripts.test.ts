@@ -192,7 +192,7 @@ ${answer('$h')}`,
 
 test('Installer: drei Hosts ohne Cluster, einmal Passwort, Tippfehler fragt nochmals', { skip: !bash5 }, (t) => {
   const { out, calls, config } = install(t, proxmox(), [
-    '3', '', '', '192.168.1.11', '192.168.1.12', // Anzahl, Name, Hosts
+    'guided', '3', '', '', '192.168.1.11', '192.168.1.12', // Anzahl, Name, Hosts
     '', '', '', '', '', // Bridge, VLAN, Gateway, Netzmaske, DNS
     '192.168.2.50', '192.168.1.50', '', '', '', '', // erste IP im falschen Netz, dann richtig; der Rest folgt daraus
     '', 'https://shipli.example.com', 'shipli.example.com', 'ich@example.com', '', '', '', 'n', '', 'go',
@@ -216,6 +216,25 @@ test('Installer: scheitert eine Prüfung, wird nichts angelegt und nichts gespei
   assert.match(out, /nothing was created/);
   assert.notEqual(status, 0);
   assert.equal(config, '');
+});
+
+test('Installer automatisch: fragt nur, was er nicht herausfinden kann', { skip: !bash5 }, (t) => {
+  const stubs = proxmox('echo "Name Type Status Total Used Available %"; echo "local dir active 9 1 99999999 1%"; echo "tank zfspool active 9 1 199999999 1%"');
+  // die obersten Adressen sind belegt, .251 bis .254
+  stubs.ping = 'case "${!#}" in *.25[1-4]) exit 0;; esac; exit 1';
+  const { config } = install(t, stubs, ['auto', '3', '192.168.1.11', '192.168.1.12', 'shipli.example.com', 'ich@example.com', 'n', 'go'], { SHIPLI_SKIP_CHECKS: '1' });
+  for (const line of ['NODES=192.168.1.246\\ 192.168.1.247\\ 192.168.1.248', 'API_VIP=192.168.1.249', 'INGRESS_IP=192.168.1.250', 'GATEWAY=192.168.1.1',
+    'STORAGE=tank', 'BRIDGE=vmbr0', 'PUBLIC_IP=203.0.113.7', 'HOST=shipli.example.com']) assert.ok(config.includes(`SHIPLI_${line}\n`), `${line}\n${config}`);
+});
+
+test('Installer: freie Adressen am Stück', () => {
+  const run = (net: string, n: number, used: string) => lib(`nodes=() SHIPLI_API_VIP= SHIPLI_INGRESS_IP=; ping() { [[ "\${!#}" =~ ^(${used})$ ]]; }; free_run ${net} ${n}`);
+  assert.equal(run('192.168.1.1 24', 5, 'x'), '192.168.1.250');
+  assert.equal(run('192.168.1.1 24', 3, '192.168.1.25[0-9]'), '192.168.1.247');
+  assert.equal(run('192.168.1.254 24', 3, 'x'), '192.168.1.251');
+  assert.equal(run('10.0.3.1 16', 3, 'x'), '10.0.3.252');
+  assert.equal(run('10.0.0.1 29', 5, 'x'), '10.0.0.2');
+  assert.equal(run('10.0.0.1 29', 5, '10.0.0.4'), '', 'kein Platz: dann fragt der Installer');
 });
 
 const saved = `SHIPLI_NAME=web\nSHIPLI_NODES=192.168.1.60\nSHIPLI_PVE_HOSTS=pve\nSHIPLI_VMIDS=100\nSHIPLI_GATEWAY=192.168.1.1\nSHIPLI_PREFIX=24

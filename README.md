@@ -64,7 +64,7 @@ Run this in the shell of a Proxmox host as root:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lueli11/shipli/main/install/proxmox.sh)"
 ```
 
-It asks a few questions, then:
+**Automatic** finds the network, the storage and free IPs itself and only asks for the Proxmox hosts, the address of your Shipli and your email. **Step by step** asks for every value. Both show you everything before they start. Then the installer:
 
 1. checks the Proxmox hosts, the network and DNS before it creates anything. Every problem comes with what to do about it, and you can change a value without starting over.
 2. creates **one VM** or **three VMs (HA)** from the Ubuntu 24.04 cloud image, and checks DNS, internet, the connection between the VMs and the speed of the disk in there. In HA mode each VM goes to a different Proxmox host.
@@ -76,7 +76,7 @@ You need:
 - Proxmox VE 8 or newer
 - 4 cores, 8 GB RAM and 60 GB disk per VM (override with `SHIPLI_VM_CORES`, `SHIPLI_VM_MEMORY`, `SHIPLI_VM_DISK`; below 40 GB Longhorn has no room for the registry)
 - a fast SSD: etcd waits for every single write. On slow or busy consumer SSDs k3s restarts a few times during the install and builds can stall; `SHIPLI_CONCURRENT_BUILDS=1` helps there
-- one free static IP per VM, plus two more IPs in the same network: one for the Kubernetes API and one for ingress
+- one free static IP per VM, plus two more IPs in the same network: one for the Kubernetes API and one for ingress. The automatic mode picks addresses that do not answer; whether your router hands them out by DHCP is something only you can check
 - a public IPv4 address
 - private addresses for the VMs (10/8, 172.16/12 or 192.168/16): the network policies keep apps away from private networks, not from public node addresses
 - better a VLAN of its own for the VMs. Devices in the same network can reach the cluster's internal network, and during the install the script trusts the SSH host key a new VM shows first
