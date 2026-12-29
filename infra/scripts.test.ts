@@ -483,6 +483,8 @@ function cluster(t: { after(fn: () => void): void }, count: 1 | 3) {
     chmodSync(join(dir, 'bin', name), 0o755);
   };
   stub('sleep', 'exit 0');
+  // gibt es auf macOS nicht, der Installer verlangt beide
+  if (process.platform !== 'linux') for (const c of ['flock', 'setsid']) stub(c, 'exit 0');
   stub('ssh', `
 while [[ $1 != ubuntu@* ]]; do shift; done
 n=\${1##*.1}; shift; cmd="$*"
