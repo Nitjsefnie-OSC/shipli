@@ -36,7 +36,7 @@ The same runs on every pull request, and the image is built, started and updated
 
 ## AI tools
 
-They are welcome; parts of Shipli were written with Claude Code. You are responsible for what you submit: read it, run it, and be able to explain it. PRs that nobody has tried out get closed.
+They are welcome; parts of Shipli were written with Claude Code. [AGENTS.md](AGENTS.md) and the guides in [`.claude/skills`](.claude/skills) tell an agent how this repo works: starting it locally, adding a feature, writing a test, reviewing a change. They read well without an agent too. You are responsible for what you submit: read it, run it, and be able to explain it. PRs that nobody has tried out get closed.
 
 ## License
 
