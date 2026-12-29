@@ -4,7 +4,7 @@ import { createMcpHandler, isLegacyRequest, McpServer, WebStandardStreamableHTTP
 import { z } from 'zod';
 import { sql } from './db.ts';
 import { clientIp, userByApiToken, type TokenUser } from './auth.ts';
-import { createProject, getDeployment, getProject, listDeployments, listEnvKeys, listProjects, rollbackTargets, setEnv, setStopped, startDeploy, startRollback, unsetEnv } from './projects.ts';
+import { createProject, getDeployment, getProject, listDeployments, listEnvKeys, listProjects, rollbackTargets, setBuild, setEnv, setStopped, startDeploy, startRollback, unsetEnv } from './projects.ts';
 import { runtimeLog, STEP } from './deploy.ts';
 import { createDatabase, databaseState, DB_MAX_MIB, DB_MIN_MIB, getDatabase, isReady, setDatabaseEnv } from './databases.ts';
 import { addDomains, checkDomains, googleFileFromContent, listDomains, normalizeDomain, setGoogleVerification, setPrimaryDomain, withWww, type DomainState } from './domains.ts';
@@ -69,6 +69,9 @@ async function domainsOf(user: TokenUser, project: number) {
   return domainView(domains);
 }
 
+const buildView = (p: { dockerfile: string | null; docker_context: string | null; docker_target: string | null }) =>
+  (p.dockerfile ? { type: 'dockerfile', file: p.dockerfile, context: p.docker_context ?? '.', target: p.docker_target } : { type: 'railpack' });
+
 async function requireProject(user: TokenUser, project: number) {
   const p = await getProject(user.id, project);
   if (!p) throw new Error('Projekt nicht gefunden');
@@ -121,7 +124,7 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
       id: p.id, name: p.name, repo: p.repo, url: live, stopped: p.stopped,
       last_deploy: deployment_id && { id: deployment_id, status },
       mode: p.replicas > 1 ? 'cluster (two copies)' : 'single copy',
-      build: p.dockerfile ? { type: 'dockerfile', file: p.dockerfile, context: p.docker_context ?? '.', target: p.docker_target } : { type: 'railpack' },
+      build: buildView(p),
       folder: p.volume_path && { path: p.volume_path, size_mib: p.volume_mib },
       variables,
       domains: domains.map((d) => ({ name: d.name, primary: d.is_primary, certificate: d.status === 'cert' })),
@@ -240,6 +243,18 @@ export function mcpServer(user: TokenUser, background: Background): McpServer {
   }, async ({ project_id, key, value }) => {
     await setEnv(user.id, project_id, key.trim(), value);
     return envResult(user, project_id);
+  }, CHANGE);
+
+  tool('set_build', 'Sets how the project is built: from a Dockerfile in the repo, or with Railpack, which detects the language by itself (default for new projects). Useful when Railpack fails. Replaces the whole build setting, takes effect with the next deploy.', {
+    project_id: projectId,
+    dockerfile: z.string().min(1).nullable().describe('Path in the repo, e.g. Dockerfile or apps/web/Dockerfile. null: Railpack'),
+    context: z.string().min(1).optional().describe('Build context, a folder in the repo. Default: the root'),
+    target: z.string().min(1).optional().describe('Stage in the Dockerfile. Default: the last one'),
+  }, async ({ project_id, dockerfile, context, target }) => {
+    if (!dockerfile && (context || target)) throw new Error('context and target need a dockerfile');
+    const path = (v: string) => v.trim().replace(/^\.\//, '');
+    await setBuild(user.id, project_id, dockerfile ? { type: 'dockerfile', file: path(dockerfile), context: path(context ?? '.') || '.', target: target?.trim() } : { type: 'railpack' });
+    return { project_id, build: buildView(await requireProject(user, project_id)) };
   }, CHANGE);
 
   tool('unset_env', 'Removes an environment variable. Returns only the names of the remaining ones. Takes effect with the next deploy.', {

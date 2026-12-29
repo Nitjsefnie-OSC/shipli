@@ -113,7 +113,7 @@ test('Genau diese Tools, kein Löschen', db, async () => {
   const { tools } = JSON.parse((await rpc(token, 'tools/list')).body).result;
   assert.deepEqual(tools.map((t: { name: string }) => t.name).sort(), [
     'add_domain', 'create_database', 'create_project', 'deploy', 'get_build_log', 'get_database_status', 'get_deploy_status', 'get_domain_status', 'get_project', 'get_runtime_log',
-    'list_deploys', 'list_projects', 'list_repos', 'rollback', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'start_project', 'stop_project', 'unset_env',
+    'list_deploys', 'list_projects', 'list_repos', 'rollback', 'set_build', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'start_project', 'stop_project', 'unset_env',
   ]);
   assert.ok(!tools.some((t: { name: string; description: string }) => /delete|remove/i.test(t.name)));
 });
@@ -125,7 +125,7 @@ test('Hinweise für den Client: was nur liest, was Laufendes ändert, was nach a
   for (const t of tools) assert.deepEqual(Object.keys(t.annotations).sort(), ['destructiveHint', 'openWorldHint', 'readOnlyHint'], t.name);
   assert.deepEqual(having('readOnlyHint'), ['get_build_log', 'get_database_status', 'get_deploy_status', 'get_project', 'get_runtime_log', 'list_deploys', 'list_projects', 'list_repos']);
   assert.deepEqual(having('destructiveHint'), [
-    'create_database', 'deploy', 'rollback', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'stop_project', 'unset_env',
+    'create_database', 'deploy', 'rollback', 'set_build', 'set_database_env', 'set_env', 'set_google_verification', 'set_primary_domain', 'stop_project', 'unset_env',
   ]);
   assert.deepEqual(having('openWorldHint'), [
     'add_domain', 'deploy', 'get_build_log', 'get_deploy_status', 'get_domain_status', 'get_runtime_log', 'list_repos', 'set_google_verification', 'set_primary_domain',
@@ -173,6 +173,7 @@ test('User A sieht und ändert keine Projekte von B', db, async () => {
     ['get_domain_status', { project_id: bProject }],
     ['get_deploy_status', { project_id: bProject }],
     ['get_project', { project_id: bProject }],
+    ['set_build', { project_id: bProject, dockerfile: 'Dockerfile' }],
     ['set_primary_domain', { project_id: bProject, domain: 'x.example.com' }],
     ['set_google_verification', { project_id: bProject, content: 'google-site-verification: google1234.html' }],
     ['create_database', { project_id: bProject }],
@@ -231,6 +232,23 @@ test('get_project zeigt die Einstellungen, von Variablen nur die Namen', db, asy
     { path: '/app/data', size_mib: 512 }, ['API_KEY'], [{ name: `p${suffix}.example.com`, primary: true, certificate: true }], { size_gb: 1, variable: 'DATABASE_URL' },
   ]);
   assert.ok(!JSON.stringify(p).includes(secret));
+});
+
+test('set_build wechselt zwischen Railpack und Dockerfile', db, async () => {
+  const { user, token } = await newUser('bauart');
+  const project_id = await createProject(user, 'app', 'https://github.com/heroku/node-js-getting-started');
+  const set = (args: object) => call(token, 'set_build', { project_id, ...args });
+  const build = async () => JSON.parse((await call(token, 'get_project', { project_id })).text).build;
+  const web = { type: 'dockerfile', file: 'apps/web/Dockerfile', context: 'apps/web', target: 'run' };
+  assert.deepEqual(JSON.parse((await set({ dockerfile: './apps/web/Dockerfile', context: './apps/web', target: 'run' })).text).build, web);
+  for (const bad of [{ dockerfile: '../Dockerfile' }, { dockerfile: '' }, { dockerfile: 'Dockerfile', target: 'a b' }, { dockerfile: null, target: 'run' }, {}]) {
+    assert.ok((await set(bad)).error, JSON.stringify(bad));
+  }
+  assert.deepEqual(await build(), web);
+  assert.ok(!(await set({ dockerfile: 'Dockerfile', context: './' })).error);
+  assert.deepEqual(await build(), { type: 'dockerfile', file: 'Dockerfile', context: '.', target: null });
+  assert.ok(!(await set({ dockerfile: null })).error);
+  assert.deepEqual(await build(), { type: 'railpack' });
 });
 
 test('deploy gibt die ID sofort zurück, ein zweiter meldet den laufenden Build', db, async () => {
