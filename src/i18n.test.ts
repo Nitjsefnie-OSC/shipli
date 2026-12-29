@@ -59,6 +59,11 @@ test('Build-Log: nur Zeilen von Shipli', () => {
     '▸ Building the image\nImage bauen\n✖ Build without digest\n▸ Running after 1:05 min: http://a.b\n');
 });
 
+test('Build-Log: Commit mit und ohne Branch', () => {
+  assert.equal(translateLog('▸ Commit abc1234 von a/b, Branch release/1.0\n▸ Commit abc1234 von a/b\n', en),
+    '▸ Commit abc1234 of a/b, branch release/1.0\n▸ Commit abc1234 of a/b\n');
+});
+
 test('gleiche Platzhalter in beiden Sprachen', () => {
   const slots = (s: string) => [...s.matchAll(/\{\d\}/g)].map((m) => m[0]).sort().join();
   for (const [de, text] of Object.entries(EN)) assert.equal(slots(text), slots(de), de);
@@ -83,8 +88,8 @@ test('jeder Text hat eine Übersetzung', () => {
       if (text && !same.test(text) && !Object.hasOwn(EN, text) && en(text) === text) missing.push(`${file}: ${text}`);
     };
     const visit = (n: ts.Node) => {
-      if (ts.isCallExpression(n) && n.expression.getText() === 't') check(n.arguments[0]);
-      if (ts.isNewExpression(n) && n.expression.getText() === 'Error') check(n.arguments?.[0]);
+      if (ts.isCallExpression(n) && ['t', 'stop'].includes(n.expression.getText())) check(n.arguments[0]);
+      if (ts.isNewExpression(n) && ['Error', 'Stop'].includes(n.expression.getText())) check(n.arguments?.[0]);
       // Schritte im Build-Log: `${STEP}Image bauen`; der Schluss von „Läuft nach“ ist zusammengesetzt
       if (ts.isTemplateExpression(n) && n.templateSpans[0].expression.getText() === 'STEP') {
         const text = sample(n)!.trim().slice(1);

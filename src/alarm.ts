@@ -23,6 +23,18 @@ async function mail(to: Recipient, message: (t: T) => [subject: string, text: st
   return true;
 }
 
+/** An den Besitzer, wenn er Mails will; false: nicht verschickt. */
+export async function mailOwner(userId: number, message: Parameters<typeof mail>[1]): Promise<boolean> {
+  if (!mailReady()) return false;
+  try {
+    const [to] = await sql<Recipient[]>`SELECT email, lang, mail_token FROM users WHERE id = ${userId} AND mails AND suspended_at IS NULL`;
+    return !!to && (await mail(to, message));
+  } catch (err) {
+    console.warn(`Mail an User ${userId}: ${(err as Error).message}`);
+    return false;
+  }
+}
+
 /** Wirft nie: am Mailserver soll kein Deploy hängen. */
 export async function mailFailedDeploy(id: number): Promise<void> {
   if (!mailReady()) return;

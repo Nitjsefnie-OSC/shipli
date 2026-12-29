@@ -43,7 +43,7 @@ The same runs on every pull request, and the image is built, started and updated
 | `1.0.0` | Shipli has run stable for a longer time, also for other people. |
 | `0.4.1-rc.1` | A test version before a release. |
 
-Every release is first published as a test version and installed on real Proxmox hosts. Test versions are marked as "pre-release" on GitHub, so neither the install link nor `shipli update` picks them. To install one, name it: `SHIPLI_VERSION=v0.4.1-rc.1` before the install command, or `shipli update v0.4.1-rc.1`. Release tags are never moved; if a test version has a bug, the next one is `-rc.2`.
+Every release is first published as a test version and installed on real Proxmox hosts. [docs/testing-releases.md](docs/testing-releases.md) shows how to do that inside VMs, and what to check. Test versions are marked as "pre-release" on GitHub, so neither the install link nor `shipli update` picks them. To install one, name it: `SHIPLI_VERSION=v0.4.1-rc.1` before the install command, or `shipli update v0.4.1-rc.1`. Release tags are never moved; if a test version has a bug, the next one is `-rc.2`.
 
 ## AI tools
 

@@ -14,8 +14,11 @@ import {
   type V1ResourceQuotaStatus,
 } from '@kubernetes/client-node';
 import { quotaManifests, type Limits } from './limits.ts';
+import { validateEnvKey } from './env-file.ts';
 import { parseQuantity } from './metrics.ts';
 import { GATE_PORT, PUSH_GATE, readGateLog } from './push-gate.ts';
+
+export { validateEnvKey };
 
 const registryPush = process.env.SHIPLI_REGISTRY_PUSH ?? process.env.SHIPLI_REGISTRY ?? 'k3d-shipli-registry:5000';
 const config = {
@@ -37,9 +40,8 @@ const config = {
 
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/; // kein "--", damit "<projekt>--<user>" eindeutig bleibt
 const REPO = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
-const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
-// diese Namen setzt Shipli selbst im Build- oder App-Container
-const RESERVED_ENV = new Set(['PORT', 'REPO', 'SHA', 'RAILPACK_VERSION', 'SHIPLI_ENV_KEYS', 'SHIPLI_GIT_TOKEN', 'BUILDKITD_FLAGS', 'SHIPLI_DOCKERFILE', 'SHIPLI_BUILD_ARGS', 'SHIPLI_BUILD_END']);
+/** "owner/name" aus der Adresse, undefined wenn sie keine von GitHub ist. */
+export const repoName = (repo: string) => repo.match(REPO)?.slice(1).join('/');
 const PORT = 3000;
 const BUILD_SECONDS = 900;
 // Schritt-Zeilen von Shipli; die normale Log-Ansicht zeigt nur diese, Fehler und was vor einem Fehler kam
@@ -50,7 +52,8 @@ export type DeployInput = {
   user: string;
   project: string;
   repo: string;
-  sha?: string; // vom Webhook; sonst der aktuelle Stand des Standard-Branch
+  sha?: string; // vom Webhook; sonst der aktuelle Stand des Branches
+  branch?: string; // ohne: Standard-Branch
   digest?: string; // fertiges Image dieses Commits starten statt neu bauen (Zurückrollen)
   gitToken?: string; // Installation-Token der GitHub App, für private Repos
   env?: Record<string, string>;
@@ -77,6 +80,14 @@ export function validateBuild(b: Build): void {
   if (b.target && (b.target.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(b.target))) throw new Error(`Stage "${b.target}": nur Buchstaben, Ziffern, . _ -`);
 }
 
+/** Die Regeln von git check-ref-format --branch. Der Name kommt vom User und steht in einer URL an GitHub, nie in einer Shell. */
+export function validateBranch(v: string): void {
+  const bad = !v.isWellFormed() || Buffer.byteLength(v) > 244 // so viel nimmt GitHub an
+    || /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\.$/.test(v) || v === '@' || v === 'HEAD' || v.startsWith('-')
+    || v.split('/').some((part) => !part || part.startsWith('.') || part.endsWith('.lock'));
+  if (bad) throw new Error(`Branch "${v.slice(0, 100)}": kein gültiger Name, z. B. main oder release/1.0`);
+}
+
 export function validateName(what: string, v: string): void {
   if (v.length > 20 || !NAME.test(v)) throw new Error(`${what} "${v}": nur a-z, 0-9 und einzelne Bindestriche, höchstens 20 Zeichen`);
   // so heissen die Services der Datenbank eines anderen Projekts (<projekt>-db-rw usw.)
@@ -85,11 +96,6 @@ export function validateName(what: string, v: string): void {
 
 /** „Jass App“ → „jass-app“: aus dem Namen wird ein Teil der Adresse. */
 export const toName = (v: string) => v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-
-export function validateEnvKey(key: string): void {
-  if (!ENV_KEY.test(key) || key.length > 100) throw new Error(`Variable "${key}": nur Buchstaben, Ziffern und _, nicht mit einer Ziffer am Anfang`);
-  if (RESERVED_ENV.has(key)) throw new Error(`Variable "${key}" setzt Shipli selbst`);
-}
 
 // Ordner über diesen Pfaden machen den Container kaputt; /app ist der Code aus dem Image
 const SYSTEM_PATHS = ['/app', '/proc', '/sys', '/dev', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/run', '/var/run', '/tmp'];
@@ -103,12 +109,13 @@ export function validateVolumePath(path: string): void {
   if (hit) throw new Error(`Pfad "${path}" geht nicht, ${hit === '/app' ? 'dort liegt der Code der App. Nimm z. B. /app/data' : `${hit} braucht der Container selbst`}`);
 }
 
-export function validate({ user, project, repo, env = {}, build, replicas = 1, volume }: Omit<DeployInput, 'limits'>): void {
+export function validate({ user, project, repo, branch, env = {}, build, replicas = 1, volume }: Omit<DeployInput, 'limits'>): void {
   validateName('User', user);
   if (replicas !== 1 && replicas !== 2) throw new Error('Betriebsart: einzeln oder Cluster');
   if (replicas > 1 && volume) throw new Error('Ein dauerhafter Ordner hängt nur an einem Pod, im Cluster-Modus geht das nicht');
   validateName('Projekt', project);
   if (repo.length > 200 || !REPO.test(repo)) throw new Error(`Repo "${repo}": nur https://github.com/<owner>/<repo>`);
+  if (branch !== undefined) validateBranch(branch);
   Object.keys(env).forEach(validateEnvKey);
   if (build) validateBuild(build);
 }
@@ -444,13 +451,31 @@ export function appManifests(input: DeployInput, sha: string, digest?: string, s
   ] as KubernetesObject[];
 }
 
-export async function headSha(repo: string, token?: string): Promise<string> {
+function fetchRepo(repo: string, path: string, accept: string, token?: string): Promise<Response> {
   const [, owner, name] = repo.match(REPO)!;
-  const res = await fetch(`https://api.github.com/repos/${owner}/${name}/commits/HEAD`, {
-    headers: { Accept: 'application/vnd.github.sha', 'User-Agent': 'shipli', ...(token && { Authorization: `Bearer ${token}` }) },
+  return fetch(`https://api.github.com/repos/${owner}/${name}${path}`, {
+    headers: { Accept: accept, 'User-Agent': 'shipli', ...(token && { Authorization: `Bearer ${token}` }) },
     signal: AbortSignal.timeout(15_000),
   });
+}
+
+/** Wie der Standard-Branch jetzt heisst, nur zum Anzeigen; undefined, wenn GitHub ihn nicht nennt. */
+export async function defaultBranch(repo: string, token?: string): Promise<string | undefined> {
+  try {
+    const res = await fetchRepo(repo, '', 'application/vnd.github+json', token);
+    return res.ok ? (await res.json() as { default_branch?: string }).default_branch : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Neuester Commit des Branches, ohne branch der des Standard-Branches. */
+export async function headSha(repo: string, branch?: string, token?: string): Promise<string> {
+  // heads/ davor: sonst gewänne ein gleichnamiger Tag. Ganz kodiert: bei release/status wäre /status sonst eine andere Adresse
+  const res = await fetchRepo(repo, `/commits/${branch === undefined ? 'HEAD' : encodeURIComponent(`heads/${branch}`)}`, 'application/vnd.github.sha', token);
   const sha = (await res.text()).trim();
+  // 404 heisst: das Repo fehlt oder ist privat
+  if (branch !== undefined && res.status === 422) throw new Error(`Branch "${branch}" gibt es in ${repo.replace('https://github.com/', '')} nicht. Unter „Build“ einen anderen wählen.`);
   if (!res.ok || !/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Repo ${repo} nicht gefunden (privat? dann GitHub verbinden)`);
   return sha;
 }
@@ -690,10 +715,11 @@ export async function deploy(input: DeployInput, out: NodeJS.WritableStream = pr
   validate(input);
   const kc = new KubeConfig();
   kc.loadFromDefault();
-  const sha = input.sha ?? (await headSha(input.repo, input.gitToken));
+  const sha = input.sha ?? (await headSha(input.repo, input.branch, input.gitToken));
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Ungültiger Commit ${sha}`);
   const started = Date.now();
-  out.write(`${STEP}Commit ${sha.slice(0, 7)} von ${input.repo.replace('https://github.com/', '')}\n`);
+  const from = input.repo.replace('https://github.com/', '');
+  out.write(input.branch === undefined ? `${STEP}Commit ${sha.slice(0, 7)} von ${from}\n` : `${STEP}Commit ${sha.slice(0, 7)} von ${from}, Branch ${input.branch}\n`);
 
   const digest = input.digest ?? (await build(kc, input, sha, out));
   out.write(input.digest ? `${STEP}Zurück auf das frühere Image, App starten\n` : `\n${STEP}Image gebaut, App starten\n`);
@@ -733,7 +759,7 @@ export async function deploy(input: DeployInput, out: NodeJS.WritableStream = pr
     if (input.volume && Date.now() - applied > 60_000) {
       const pvc = await core.readNamespacedPersistentVolumeClaim({ name: volumeOf(input.project), namespace });
       if (pvc.status?.phase !== 'Bound') throw new Error('Im Cluster ist gerade kein Platz für deinen Ordner. Frag den Admin.');
-      if (await volumeFaulted(objects, pvc.spec?.volumeName)) throw new Error('Dein Ordner ist ausgefallen, keine seiner Kopien ist lesbar. Frag den Admin, er kann ihn aus dem Backup zurückholen.');
+      if (await volumeFaulted(objects, pvc.spec?.volumeName)) throw new Error('Dein Ordner ist ausgefallen, keine seiner Kopien ist lesbar. Gibt es unter „Speicher“ ein Backup, hol es dort zurück, sonst frag den Admin.');
     }
     // z. B. Quota voll oder Pod verstösst gegen PSA: sonst nur eine stumme Zeitüberschreitung. Stoppt die alte
     // Version zuerst, belegt ihr Pod die Quota noch, bis er weg ist; so lange ist ReplicaFailure kein Fehler

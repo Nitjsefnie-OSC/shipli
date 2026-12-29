@@ -58,17 +58,20 @@ rules:
   - apiGroups: [traefik.io]
     resources: [ingressroutes, middlewares]
     verbs: [get, create, patch, delete]
+  # list: der Alarm (src/cluster-alarm.ts) sucht über alle User nach Zertifikaten, die nicht erneuert werden. Darin steht
+  # kein Schlüssel, der liegt in einem Secret
   - apiGroups: [cert-manager.io]
     resources: [certificates]
-    verbs: [get, create, patch, delete]
+    verbs: [get, list, create, patch, delete]
   # Google-Bestätigung: Service ohne Selector im User-Namespace zeigt auf die ClusterIP von Shipli
   - apiGroups: [discovery.k8s.io]
     resources: [endpointslices]
     verbs: [create, patch]
   # Datenbanken pro Projekt (Phase 9); die Policy unten lässt sie nur in shipli-u-* zu
+  # list: der Alarm (src/cluster-alarm.ts) prüft alle, auch shipli-db. Passwörter stehen nicht darin
   - apiGroups: [postgresql.cnpg.io]
     resources: [clusters]
-    verbs: [get, create, patch, delete]
+    verbs: [get, list, create, patch, delete]
   # Messung: Shipli fragt die Kubelets direkt; bewusst nicht nodes/proxy, das erlaubt exec in jeden Pod
   - apiGroups: [""]
     resources: [nodes]
@@ -134,7 +137,8 @@ metadata:
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: shipli-backup-stand }
 subjects: [{ kind: ServiceAccount, name: shipli, namespace: shipli-system }]
 ---
-# Zustand der Volumes lesen: ein Deploy meldet damit einen ausgefallenen Ordner, der Backup-Wächter fehlende Backups
+# Zustand der Volumes lesen: ein Deploy meldet damit einen ausgefallenen Ordner, der Alarm (src/cluster-alarm.ts) fehlende
+# Kopien, der Backup-Wächter fehlende Backups
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -152,6 +156,25 @@ roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: shipli-volumes
 subjects:
   - { kind: ServiceAccount, name: shipli, namespace: shipli-system }
   - { kind: ServiceAccount, name: backup-waechter, namespace: shipli-system }
+---
+# Alarm zum Platz (src/cluster-alarm.ts), nur lesen: Platten der Nodes von Longhorn und die zwei Einstellungen, nach denen
+# Longhorn entscheidet, ob ein Volume noch Platz hat
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shipli-longhorn-platz
+  namespace: longhorn-system
+rules:
+  - { apiGroups: [longhorn.io], resources: [nodes], verbs: [list] }
+  - { apiGroups: [longhorn.io], resources: [settings], resourceNames: [storage-over-provisioning-percentage, storage-minimal-available-percentage], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shipli-longhorn-platz
+  namespace: longhorn-system
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: shipli-longhorn-platz }
+subjects: [{ kind: ServiceAccount, name: shipli, namespace: shipli-system }]
 ---
 # Backup-Wächter (scripts/backup-check.ts): stündlich nach dem Longhorn-Backup, meldet an SHIPLI_ALERT_URL. Ohne
 # SHIPLI_BACKUP_TARGET tut er nichts
@@ -259,7 +282,9 @@ spec:
               valueFrom: { secretKeyRef: { name: zot-read, key: auth, optional: true } }
             # mit Ziel prüft Shipli alle zehn Minuten, ob die Backups klappen (src/backup.ts)
             - { name: SHIPLI_BACKUP_TARGET, value: "${SHIPLI_BACKUP_TARGET}" }
-            # Mailversand für Backup-Alarm, gescheiterte Deploys, abgestürzte Apps, „Passwort vergessen?“ und Registrierung
+            # Alarme zum Cluster gehen auch hierhin (src/cluster-alarm.ts), fehlende Backups meldet der Backup-Wächter dort
+            - { name: SHIPLI_ALERT_URL, value: "${SHIPLI_ALERT_URL}" }
+            # Mailversand für Alarme, gescheiterte Deploys, abgestürzte Apps, „Passwort vergessen?“ und Registrierung
             # mit Bestätigung; ohne Secret steht der Alarm nur in der Oberfläche, und es bleibt nur Einladung oder offene
             # Registrierung
             - name: SHIPLI_SMTP_URL
@@ -368,6 +393,139 @@ spec:
             - { name: ZOT_RELEASE_PASSWORD, valueFrom: { secretKeyRef: { name: zot-konten, key: release } } }
             - { name: ZOT_PULLER_PASSWORD, valueFrom: { secretKeyRef: { name: zot-konten, key: puller } } }
           resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 256Mi } }
+---
+# Backups zurückholen (scripts/restore-service.ts). Eigener Service-Account aus demselben Grund wie zot-sync: wer in
+# longhorn-system ein Volume aus einem Backup anlegt, kommt an die Daten aller User. Die Aufträge stehen in der Datenbank,
+# der Dienst prüft jeden nochmals gegen das, was Longhorn über das Backup weiss. Die S3-Schlüssel bleiben bei Longhorn.
+# Schreiben darf er nur, was die Policy shipli-wiederherstellen unten zulässt
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wiederherstellen
+  namespace: shipli-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wiederherstellen
+rules:
+  - { apiGroups: [""], resources: [persistentvolumes, persistentvolumeclaims], verbs: [get, list, create, patch, delete] }
+  - { apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [get, list, create, delete] }
+  # App anhalten und wieder starten, sonst nichts an ihr
+  - { apiGroups: [apps], resources: [deployments/scale], verbs: [get, patch] }
+  - { apiGroups: [""], resources: [pods], verbs: [list] }
+  - { apiGroups: [""], resources: [resourcequotas], verbs: [get] }
+  # nur nachsehen, ob vom gelöschten Datenbank-Cluster noch etwas da ist. Secrets kann er nicht lesen, nur löschen
+  - { apiGroups: [""], resources: [services, serviceaccounts], verbs: [get] }
+  - { apiGroups: [""], resources: [secrets], verbs: [delete] }
+  - { apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get] }
+  - { apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get] }
+  - { apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get] }
+  - { apiGroups: [batch], resources: [jobs], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wiederherstellen
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wiederherstellen }
+subjects: [{ kind: ServiceAccount, name: wiederherstellen, namespace: shipli-system }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wiederherstellen
+  namespace: longhorn-system
+rules:
+  - { apiGroups: [longhorn.io], resources: [backups], verbs: [get, list] }
+  - { apiGroups: [longhorn.io], resources: [engines], verbs: [list] }
+  - { apiGroups: [longhorn.io], resources: [volumes], verbs: [get, create, delete] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wiederherstellen
+  namespace: longhorn-system
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: wiederherstellen }
+subjects: [{ kind: ServiceAccount, name: wiederherstellen, namespace: shipli-system }]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: shipli-wiederherstellen
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - { apiGroups: ["*"], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: ["*/*"] }
+  matchConditions:
+    - name: nur-wiederherstellen
+      expression: request.userInfo.username == 'system:serviceaccount:shipli-system:wiederherstellen'
+  # PersistentVolumes haben keinen Namespace, dann fehlt das Feld in der Anfrage: orValue, sonst wäre alles abgelehnt
+  validations:
+    - expression: >-
+        request.resource.resource == 'persistentvolumes' || request.?namespace.orValue('').startsWith('shipli-u-') ||
+        (request.?namespace.orValue('') == 'longhorn-system' && request.resource.resource == 'volumes')
+      message: Der Dienst schreibt nur in shipli-u-*, dazu PersistentVolumes und Volumes von Longhorn
+    # nie ein Volume, das es schon gab: anlegen und löschen nur mit dem eigenen Anfang im Namen
+    - expression: >-
+        request.?namespace.orValue('') != 'longhorn-system' ||
+        (request.operation == 'CREATE' && object.metadata.name.startsWith('shipli-r-') && object.spec.?fromBackup.orValue('') != '') ||
+        (request.operation == 'DELETE' && request.?name.orValue('').startsWith('shipli-r-'))
+      message: Volumes von Longhorn nur aus einem Backup und mit shipli-r- am Anfang
+    # ein PV mit hostPath oder für einen anderen Namespace gäbe Zugriff auf den Host oder fremde Daten
+    - expression: >-
+        request.resource.resource != 'persistentvolumes' || request.operation != 'CREATE' ||
+        (object.metadata.name.startsWith('shipli-r-') && has(object.spec.csi) && object.spec.csi.driver == 'driver.longhorn.io' &&
+        object.spec.csi.volumeHandle == object.metadata.name && has(object.spec.claimRef) && object.spec.claimRef.namespace.startsWith('shipli-u-'))
+      message: PersistentVolumes nur für eigene Volumes von Longhorn und für PVCs in shipli-u-*
+    - expression: >-
+        request.resource.resource != 'persistentvolumes' || request.operation != 'UPDATE' ||
+        (has(oldObject.spec.claimRef) && has(object.spec.claimRef) && oldObject.spec.claimRef.namespace.startsWith('shipli-u-') &&
+        object.spec.claimRef.namespace == oldObject.spec.claimRef.namespace)
+      message: PersistentVolumes nur ändern, wenn sie zu shipli-u-* gehören, und nie in einen anderen Namespace geben
+    - expression: >-
+        request.resource.resource != 'persistentvolumes' || request.operation != 'DELETE' || request.?name.orValue('').startsWith('shipli-r-')
+      message: PersistentVolumes nur mit shipli-r- am Anfang löschen
+    - expression: >-
+        request.resource.resource != 'secrets' || request.?name.orValue('').matches('-db-(app|superuser|ca|server|replication)$')
+      message: Secrets nur von gelöschten Datenbanken entfernen
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: shipli-wiederherstellen
+spec:
+  policyName: shipli-wiederherstellen
+  validationActions: [Deny]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wiederherstellen
+  namespace: shipli-system
+spec:
+  replicas: 1
+  # nie zwei gleichzeitig; nach einem Neustart macht er beim gespeicherten Schritt weiter
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: wiederherstellen } }
+  template:
+    metadata: { labels: { app: wiederherstellen } }
+    spec:
+      tolerations:
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      serviceAccountName: wiederherstellen
+      containers:
+        - name: wiederherstellen
+          image: ${SHIPLI_IMAGE}
+          command: [node, scripts/restore-service.ts]
+          env:
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: shipli-db, key: password } } }
+            - { name: DATABASE_URL, value: "postgres://shipli:$(DB_PASSWORD)@shipli-db-rw:5432/shipli" }
+            # ohne Ziel gleicht er keine Backups ab, räumt aber ausgetauschte Volumes noch weg
+            - { name: SHIPLI_BACKUP_TARGET, value: "${SHIPLI_BACKUP_TARGET}" }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 384Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
 ---
 apiVersion: v1
 kind: Service

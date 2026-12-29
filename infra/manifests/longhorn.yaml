@@ -25,3 +25,5 @@ spec:
       storageOverProvisioningPercentage: 200
       # Dump-Volumes hängen nur während des Dumps an einem Pod; sonst übersprängen die Backups sie
       allowRecurringJobWhileVolumeDetached: true
+      # aus demselben Grund: ohne das blieben sie nach add-node oder einem Ausfall bei einer Kopie
+      offlineReplicaRebuilding: true

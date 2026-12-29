@@ -1,7 +1,6 @@
 import { BatchV1Api, type KubeConfig, type V1CronJob } from '@kubernetes/client-node';
-import { sql } from './db.ts';
-import { mailReady, sendMail } from './mail.ts';
-import { pickLang, translator, type T } from './i18n.ts';
+import type { T } from './i18n.ts';
+import { HOUR, adminList, deadline, loadState, mailAdmins, saveState, tell, when, type Problem, type Send } from './watch.ts';
 
 // Alarm für die Admins, wenn ein Backup ausbleibt. Gemessen wird der letzte Erfolg, nicht der Fehlschlag: so fällt auch
 // ein Backup auf, das gar nicht mehr startet, angehalten oder gelöscht ist. Longhorn legt für jeden RecurringJob einen
@@ -11,31 +10,23 @@ const JOBS = [
   { namespace: 'longhorn-system', name: 'stuendlich', label: 'Stündliches Backup aller Volumes', hours: 3 },
   { namespace: 'longhorn-system', name: 'taeglich', label: 'Tägliches Backup aller Volumes', hours: 27 },
 ];
-const HOUR = 3600_000;
 const INTERVAL_MS = 10 * 60_000;
 // so lange darf die Prüfung selbst ausfallen (API-Server oder Node gerade weg), bevor auch das ein Alarm ist
 const BLIND_MS = HOUR;
-const REMIND_MS = 24 * HOUR;
 
-type Problem = { name: string; text: string };
 /** ranAt: letzte Prüfung, readAt: letzte, bei der die API antwortete, mailed: worüber die Admins schon Bescheid wissen. */
 type State = { ranAt: string; readAt: string; problems: Problem[]; mailed: string[]; mailedAt?: string };
 
 export type ReadJob = (namespace: string, name: string) => Promise<V1CronJob | undefined>;
-export type Send = (message: (t: T) => [subject: string, text: string]) => Promise<boolean>;
+export type { Send };
 
 /** Backups sind optional (SHIPLI_BACKUP_TARGET in shipli.env); ohne Ziel gibt es nichts zu prüfen. */
 const enabled = () => !!process.env.SHIPLI_BACKUP_TARGET;
-const when = (at: Date | string) => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+const KEY = 'backup_alarm';
 
-async function load(): Promise<State | undefined> {
-  const [row] = await sql<{ value: State }[]>`SELECT value FROM settings WHERE key = 'backup_alarm'`;
-  return row?.value;
-}
-
-/** Eine Prüfung: Stand lesen, bei Änderung oder einmal am Tag mailen, Zustand speichern. */
-export async function checkBackups(read: ReadJob, send: Send, now = Date.now()): Promise<void> {
-  const old = await load();
+/** Eine Prüfung: Stand lesen, bei Änderung oder einmal am Tag mailen, Zustand speichern. apiKnown: den Ausfall der API meldet schon src/cluster-alarm.ts. */
+export async function checkBackups(read: ReadJob, send: Send, now = Date.now(), apiKnown = false): Promise<void> {
+  const old = await loadState<State>(KEY);
   let readAt = new Date(now).toISOString();
   let problems: Problem[] = [];
   try {
@@ -49,22 +40,11 @@ export async function checkBackups(read: ReadJob, send: Send, now = Date.now()):
   } catch (err) {
     readAt = old?.readAt ?? readAt;
     problems = (old?.problems ?? []).filter((p) => p.name !== 'api');
-    if (now - Date.parse(readAt) > BLIND_MS) problems.push({ name: 'api', text: `Stand der Backups lässt sich nicht lesen seit ${when(readAt)}` });
+    if (!apiKnown && now - Date.parse(readAt) > BLIND_MS) problems.push({ name: 'api', text: `Stand der Backups lässt sich nicht lesen seit ${when(readAt)}` });
     console.warn(`Stand der Backups: ${(err as Error).message}`);
   }
-  const state: State = { ranAt: new Date(now).toISOString(), readAt, problems, mailed: old?.mailed ?? [], mailedAt: old?.mailedAt };
-  // fällt später nochmals aus, was inzwischen wieder ging, ist das eine neue Meldung
-  if (problems.length) state.mailed = state.mailed.filter((name) => problems.some((p) => p.name === name));
-  const due = problems.length
-    ? problems.some((p) => !state.mailed.includes(p.name)) || now - Date.parse(state.mailedAt ?? '') > REMIND_MS
-    : state.mailed.length > 0;
-  // scheitert der Versand, bleibt die Meldung offen und die nächste Prüfung versucht es wieder
-  if (due && (await send((t) => message(problems, t)))) {
-    state.mailed = problems.map((p) => p.name);
-    state.mailedAt = state.ranAt;
-  }
-  await sql`INSERT INTO settings (key, value) VALUES ('backup_alarm', ${sql.json(state)})
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+  const told = await tell({ mailed: old?.mailed ?? [], mailedAt: old?.mailedAt }, problems, send, message, now);
+  await saveState(KEY, { ranAt: new Date(now).toISOString(), readAt, problems, ...told } satisfies State);
 }
 
 function message(problems: Problem[], t: T): [subject: string, text: string] {
@@ -75,20 +55,17 @@ function message(problems: Problem[], t: T): [subject: string, text: string] {
   ];
 }
 
-/** An alle Admins; true, sobald einer die Mail bekommt, damit eine kaputte Adresse nicht alle zehn Minuten neu mailt. */
-async function mailAdmins(message: Parameters<Send>[0]): Promise<boolean> {
-  if (!mailReady()) return false;
-  const admins = await sql<{ email: string; lang: string }[]>`SELECT email, lang FROM users WHERE is_admin`;
-  const sent = await Promise.allSettled(admins.map((a) => {
-    const [subject, text] = message(translator(pickLang(a.lang, null)));
-    return sendMail(a.email, subject, `${text}\n\n${process.env.SHIPLI_APP_URL ?? ''}`.trim());
-  }));
-  for (const r of sent) if (r.status === 'rejected') console.warn(`Backup-Alarm: Mail an einen Admin gescheitert: ${(r.reason as Error).message}`);
-  return sent.some((r) => r.status === 'fulfilled');
+/** true, sobald einer der Admins die Mail bekommt, damit eine kaputte Adresse nicht alle zehn Minuten neu mailt. */
+const send: Send = async (message) => (await mailAdmins(message, await adminList())) > 0;
+
+/** Steht der Ausfall der API schon im Alarm des Clusters? Dann nicht noch eine zweite Mail zum selben Grund. */
+async function apiAlarm(): Promise<boolean> {
+  const cluster = await loadState<{ seen?: { api?: { raised?: boolean } } }>('cluster_alarm');
+  return !!cluster?.seen?.api?.raised;
 }
 
 export const readCronJob = (kc: KubeConfig): ReadJob => (namespace, name) =>
-  kc.makeApiClient(BatchV1Api).readNamespacedCronJob({ namespace, name }).catch((err) => {
+  deadline(kc.makeApiClient(BatchV1Api).readNamespacedCronJob({ namespace, name })).catch((err) => {
     if ((err as { code?: number }).code === 404) return undefined;
     throw err;
   });
@@ -100,7 +77,7 @@ export async function watchBackups(kc: KubeConfig): Promise<void> {
   if (!enabled() || Date.now() < next) return;
   next = Infinity;
   try {
-    await checkBackups(readCronJob(kc), mailAdmins);
+    await checkBackups(readCronJob(kc), send, Date.now(), await apiAlarm());
   } catch (err) {
     console.warn(`Backup-Alarm: ${(err as Error).message}`);
   } finally {
@@ -111,7 +88,7 @@ export async function watchBackups(kc: KubeConfig): Promise<void> {
 /** Für den Hinweis an Admins in der Oberfläche; meldet auch, wenn die Prüfung selbst stillsteht. */
 export async function backupProblems(now = Date.now()): Promise<string[]> {
   if (!enabled()) return [];
-  const state = await load();
+  const state = await loadState<State>(KEY);
   if (!state) return ['Die Backups wurden noch nie geprüft'];
   if (now - Date.parse(state.ranAt) > BLIND_MS) return [`Die Prüfung der Backups steht seit ${when(state.ranAt)}`];
   return state.problems.map((p) => p.text);

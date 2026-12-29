@@ -9,13 +9,16 @@ import { acceptInvite, adminContacts, approveInviteRequest, changePassword, clie
 import { hideFirstSteps, testStep } from '../src/first-steps.ts';
 import { mailReady, sendMail } from '../src/mail.ts';
 import { refresh } from 'next/cache';
-import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBuild, setEnv, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
+import { createProject, deleteAccount, deleteProject, deleteUser, removeVolume, resetUserPassword, setBranch, setBuild, setEnv, setEnvs, setStopped, setSuspended, setVolume, startDeploy, startRollback, unsetEnv } from '../src/projects.ts';
 import { addDomains, googleFileFromContent, normalizeDomain, removeDomain, setGoogleVerification, setPrimaryDomain, testDomain, withWww } from '../src/domains.ts';
 import { setLimits } from '../src/limits.ts';
 import { createDatabase, deleteDatabase, setDatabaseEnv } from '../src/databases.ts';
+import { isKind, startRestore } from '../src/restore.ts';
 import { usage } from '../src/metrics.ts';
+import { sendTestAlarm } from '../src/cluster-alarm.ts';
 import { notFound } from 'next/navigation';
 import { errorText } from './error-text.ts';
+import { parseEnvFile } from '../src/env-file.ts';
 import { requireUser, sessionToken, setSessionCookie, takeSessionCookie } from './session.ts';
 
 const field = (form: FormData, name: string) => String(form.get(name) ?? '');
@@ -136,7 +139,7 @@ export async function createProjectAction(form: FormData) {
   const user = await requireUser();
   let id: number;
   try {
-    id = await createProject(user, field(form, 'name'), field(form, 'repo'), field(form, 'mode') === 'cluster' ? 2 : 1);
+    id = await createProject(user, field(form, 'name'), field(form, 'repo'), field(form, 'mode') === 'cluster' ? 2 : 1, field(form, 'branch'));
   } catch (err) {
     return withError('/', err);
   }
@@ -193,6 +196,18 @@ export async function setEnvAction(form: FormData) {
   redirect(`/projects/${projectId}?saved=env`);
 }
 
+/** Inhalt einer .env-Datei; die Vorschau dazu zeigt app/projects/[id]/env-import.tsx */
+export async function setEnvsAction(form: FormData) {
+  const user = await requireUser();
+  const projectId = Number(field(form, 'projectId'));
+  try {
+    await setEnvs(user.id, projectId, parseEnvFile(field(form, 'text')).env);
+  } catch (err) {
+    return withError(`/projects/${projectId}`, err, 'env');
+  }
+  redirect(`/projects/${projectId}?saved=env`);
+}
+
 export async function setVolumeAction(form: FormData) {
   const user = await requireUser();
   const projectId = Number(field(form, 'projectId'));
@@ -216,6 +231,17 @@ export async function setBuildAction(form: FormData) {
     return withError(`/projects/${projectId}`, err, 'build');
   }
   redirect(`/projects/${projectId}?saved=build#build`);
+}
+
+export async function setBranchAction(form: FormData) {
+  const user = await requireUser();
+  const projectId = Number(field(form, 'projectId'));
+  try {
+    await setBranch(user.id, projectId, field(form, 'branch'));
+  } catch (err) {
+    return withError(`/projects/${projectId}`, err, 'branch');
+  }
+  redirect(`/projects/${projectId}?saved=branch#branch`);
 }
 
 export async function removeVolumeAction(form: FormData) {
@@ -263,6 +289,20 @@ export async function deleteDatabaseAction(form: FormData) {
     return withError(`/projects/${projectId}`, err, 'datenbank');
   }
   redirect(`/projects/${projectId}?saved=datenbank#datenbank`);
+}
+
+export async function restoreAction(form: FormData) {
+  const user = await requireUser();
+  const projectId = Number(field(form, 'projectId'));
+  const kind = field(form, 'kind');
+  const tab = kind === 'database' ? 'datenbank' : 'ordner';
+  try {
+    if (!isKind(kind)) throw new Error('Dieses Backup gibt es nicht mehr, wähle ein anderes');
+    await startRestore(user, projectId, kind, field(form, 'source'), field(form, 'confirm'));
+  } catch (err) {
+    return withError(`/projects/${projectId}`, err, `${tab}-backup`);
+  }
+  redirect(`/projects/${projectId}?tab=${tab}#backups`);
 }
 
 export async function unsetEnvAction(form: FormData) {
@@ -528,4 +568,27 @@ export async function revokeTokenAction(form: FormData) {
   const user = await requireUser();
   await revokeApiToken(user.id, Number(field(form, 'tokenId')));
   redirect('/konto?saved=token#tokens');
+}
+
+export type TestAlarmState = { sent?: string[]; errors?: string[] };
+
+export async function testAlarmAction(): Promise<TestAlarmState> {
+  const admin = await requireUser();
+  if (!admin.is_admin) notFound();
+  try {
+    const r = await sendTestAlarm(admin);
+    if (!r.mailReady && !r.alertReady) throw new Error('Weder Mailserver (SHIPLI_SMTP_URL) noch SHIPLI_ALERT_URL sind eingerichtet. Alarme stehen nur hier in der Oberfläche.');
+    return {
+      sent: [
+        ...(r.mails ? [r.mails === 1 ? 'Mail an einen Admin verschickt.' : `Mail an ${r.mails} Admins verschickt.`] : []),
+        ...(r.alert ? ['Nachricht an SHIPLI_ALERT_URL verschickt.'] : []),
+      ],
+      errors: [
+        ...(r.mailReady && !r.mails ? ['Keine Mail kam durch. Der Grund steht im Log von Shipli.'] : []),
+        ...(r.alertReady && !r.alert ? ['SHIPLI_ALERT_URL nimmt die Nachricht nicht an. Der Grund steht im Log von Shipli.'] : []),
+      ],
+    };
+  } catch (err) {
+    return { errors: [errorText(err)] };
+  }
 }

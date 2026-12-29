@@ -9,8 +9,10 @@
 #   shipli status             wie weit der Install ist, danach Adresse, Login und was noch fehlt (auch ohne Argument)
 #   shipli log                dem laufenden Install zuschauen
 #   shipli update [version]   neue Version ausrollen (Standard: neuestes Release)
+#   shipli update-nodes       k3s und Ubuntu auf allen Nodes aktualisieren, eine nach der anderen
 #   shipli add-node           von 1 auf 3 Nodes (HA)
 #   shipli add-disk <GB>      jeder Node eine Disk dieser Grösse für Longhorn anhängen
+#   shipli restore …          Backups zurückholen (install/restore.sh)
 # Alles ist erneut aufrufbar: fertige Schritte werden übersprungen. Ohne Fragen: Werte als SHIPLI_* setzen und SHIPLI_YES=1.
 set -euo pipefail
 # ein Fork bleibt beim update ein Fork
@@ -399,6 +401,22 @@ check_vms() {
   [ "$(problems ERROR "$found")" = 0 ] || die "the VMs cannot work like this. Fix it and run the installer again; it continues here, or choose “Change the values” there (SHIPLI_SKIP_CHECKS=1 skips the checks)"
 }
 
+# etcd wartet auf jeden Schreibvorgang der Platte. Ist sie langsam, hilft nur noch weniger Last: ein Build aufs Mal
+check_disks() {
+  local ip rc slow=""
+  for ip in "${nodes[@]}"; do
+    vssh "$ip" systemctl is-active -q k3s && continue
+    rc=0; "$src/infra/disk-check.sh" "$ip" || rc=$?
+    [ $rc != 1 ] || slow+=" $ip"
+  done
+  [ -n "$slow" ] && [ -z "${SHIPLI_CONCURRENT_BUILDS:-}" ] || return 0
+  if yesno "Slow disk on:$slow. Run only one build at a time (SHIPLI_CONCURRENT_BUILDS=1)? Recommended."; then
+    SHIPLI_CONCURRENT_BUILDS=1
+    save
+    echo "SHIPLI_CONCURRENT_BUILDS=1 is set in $SHIPLI_ENV"
+  fi
+}
+
 install_k3s() {
   local i
   vssh "$first" systemctl is-active -q k3s || "$src/infra/k3s-node.sh" "$first" init
@@ -544,7 +562,7 @@ EOF
 
   Next: log in, create your GitHub App under “New project” and invite friends under “Users”.
   Keep a copy of $state/ somewhere safe: without the data-key in there a backup cannot be read.
-  Commands: shipli status | log | update | add-node | add-disk <GB>
+  Commands: shipli status | log | update | update-nodes | add-node | add-disk <GB> | restore
 EOF
 }
 
@@ -572,6 +590,7 @@ case $cmd in
     detached install
     step "1 of 4: virtual machines"
     create_vms
+    check_disks
     step "2 of 4: Kubernetes"
     install_k3s
     step "4 of 4: Shipli"
@@ -592,12 +611,18 @@ case $cmd in
     SHIPLI_VERSION=$new SHIPLI_IMAGE=ghcr.io/$REPO:$new
     # zuerst das Image: gibt es das noch nicht, bleibt alles, wie es ist
     image=$(pin "$SHIPLI_IMAGE")
-    for ip in "${nodes[@]}"; do "$src/infra/node-firewall.sh" "$ip"; done
-    "$src/infra/manifests-sync.sh" --apply >/dev/null
-    "$src/infra/rollout.sh" "$image"
+    # sichert vorher und geht bei einem Fehler selbst zurück; dann bleibt auch die Konfiguration bei der alten Version
+    rc=0; "$src/infra/update-shipli.sh" "$image" || rc=$?
+    [ $rc = 0 ] || [ $rc = 3 ] || exit $rc
     save
     ln -sfn "$src" "$HOME/shipli/current"
+    "$src/infra/update-nodes.sh" --check || true
+    exit $rc
     ;;
+  update-nodes)
+    exec "$src/infra/update-nodes.sh"
+    ;;
+  restore) exec "$src/install/restore.sh" "${@:2}" ;;
   add-node)
     load
     case ${#nodes[@]} in
@@ -616,6 +641,7 @@ case $cmd in
     detached add-node
     step "1 of 4: virtual machines"
     create_vms
+    check_disks
     step "2 of 4: Kubernetes"
     install_k3s
     step "4 of 4: copies of the database and the volumes"
@@ -664,5 +690,5 @@ REMOTE
       echo "$node: ${size} GB as disk$n in Longhorn"
     done
     ;;
-  *) die "unknown command $cmd (install, status, log, update, add-node, add-disk)" ;;
+  *) die "unknown command $cmd (install, status, log, update, update-nodes, add-node, add-disk, restore)" ;;
 esac

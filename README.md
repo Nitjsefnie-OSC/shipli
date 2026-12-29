@@ -39,15 +39,18 @@ How that compares, according to the docs of each project (December 2026):
 
 There are other platforms for Kubernetes, such as [Kubero](https://www.kubero.dev/docs/) and [Canine](https://github.com/CanineHQ/canine). They fit better if you already have a cluster: Shipli always creates its own.
 
+Both copies of a database confirm a write before the app gets its answer, so a failover loses nothing that was already saved. If the standby is down, the primary keeps writing alone until it is back: anything saved in that window exists once, and would be lost if the primary's storage died too.
+
 What this does not cover: one VM has no failover (it can [grow to three](#after-the-install) later), three VMs on the same Proxmox host fail together with it, and your router and internet connection stay single. Backups are a [separate step](#backups).
 
 ## What it does
 
 - Invite-only sign-up by default; you can also let people request an invite and approve them one by one, each with their own limits. Every user works in their own isolated namespace
-- Connect a GitHub repo (private ones too), deploy on every push, no Dockerfile needed (Railpack), or build your own Dockerfile with path, context and stage
+- Connect a GitHub repo (private ones too), choose a branch per project or follow the default one, deploy on every push, no Dockerfile needed (Railpack), or build your own Dockerfile with path, context and stage
 - Roll back to an earlier deploy within seconds, without a new build. The registry keeps the images of about the last five commits per project
 - Per project: run it single (one pod) or in cluster mode (two pods on different nodes, survives a node outage and redeploys without downtime, no persistent folder)
-- A Postgres database per project with one click (CloudNativePG in the user's namespace, two instances with failover in cluster mode); its connection URL becomes an environment variable without Shipli ever showing or storing the password. Download all data as an SQL file whenever you like
+- A Postgres database per project with one click (CloudNativePG in the user's namespace, two instances with failover in cluster mode); its connection URL becomes an environment variable without Shipli ever showing or storing the password. Download all data as an SQL file whenever you like, or [import](#move-to-shipli) a dump or a database from another provider
+- With an S3 bucket, hourly and daily backups; owners restore the folder or database of a project themselves
 - Custom domains: Shipli shows the DNS records, checks them and gets the certificate itself, also behind the Cloudflare proxy (orange cloud, SSL mode "Full (strict)")
 - Redirect between `www` and the apex domain with one click
 - Google Search Console verification by uploading the HTML file
@@ -75,7 +78,7 @@ You need:
 
 - Proxmox VE 8 or newer
 - 4 cores, 8 GB RAM and 60 GB disk per VM (override with `SHIPLI_VM_CORES`, `SHIPLI_VM_MEMORY`, `SHIPLI_VM_DISK`; below 40 GB Longhorn has no room for the registry)
-- a fast SSD: etcd waits for every single write. On slow or busy consumer SSDs k3s restarts a few times during the install and builds can stall; `SHIPLI_CONCURRENT_BUILDS=1` helps there
+- a fast SSD: etcd waits for every single write. The installer measures each VM's disk before it installs k3s (about 5 seconds) and warns if 99 % of the synced writes do not finish within 10 ms. On slow or busy consumer SSDs k3s restarts a few times during the install and builds can stall; there it sets `SHIPLI_CONCURRENT_BUILDS=1`, so that only one build runs at a time
 - one free static IP per VM, plus two more IPs in the same network: one for the Kubernetes API and one for ingress. The automatic mode picks addresses that do not answer; whether your router hands them out by DHCP is something only you can check
 - a public IPv4 address
 - private addresses for the VMs (10/8, 172.16/12 or 192.168/16): the network policies keep apps away from private networks, not from public node addresses
@@ -106,13 +109,26 @@ Then point an A record for the Shipli host to your public IP. The certificate fo
 |---|---|
 | `shipli status` | shows how far the installation is, later the address, the login and what is still missing: DNS, port forwarding, certificate, backups |
 | `shipli log` | shows the output of the installation, live while it runs |
-| `shipli update [version]` | rolls out a new release (default: the latest), waits for running builds first. Does not update k3s or Ubuntu packages |
+| `shipli update [version]` | rolls out a new release (default: the latest), waits for running builds first. Saves the database and etcd before, goes back to the previous version if the new one does not come up, and tells you when the nodes are out of date |
+| `shipli update-nodes` | updates k3s and the Ubuntu packages, [one node at a time](#update-the-nodes) |
 | `shipli add-node` | grows a single node to three (HA) and moves Longhorn to three replicas |
 | `shipli add-disk <GB>` | attaches a disk of that size to every node and adds it to Longhorn |
+| `shipli restore …` | brings back a project, the Shipli database or everything from the backups, see [Restore](#restore) |
 
 Configuration and secrets (k3s token, registry passwords, initial admin password) live in `~/.config/shipli/` on the machine where you ran the installer. Back that folder up. `data-key` in it encrypts the environment variables and GitHub keys in the Shipli database: without this key they cannot be recovered from a backup. Before you go back to a release older than this encryption, run `kubectl -n shipli-system exec deploy/shipli -- node scripts/seal.ts open`.
 
 Once you are logged in, go to "New project" and create your GitHub App (one per user, private). Then invite friends under "Users".
+
+### Update the nodes
+
+`shipli update-nodes` brings k3s to the version that belongs to the installed Shipli release and installs all Ubuntu updates. Nothing restarts until you run it. For each node it checks the cluster, waits for running builds, takes an etcd snapshot, moves the pods away, updates, restarts the VM only if Ubuntu asks for it, and goes on once all volumes and databases are healthy again.
+
+- **Three VMs:** the other two take over. Apps and databases with a single pod restart on another node, databases with a single instance can be gone for a few minutes.
+- **One VM:** the interface and all apps are offline for a few minutes. It asks first; `SHIPLI_YES=1` skips the question.
+
+If it stops, it opens the node again (or prints the command for it) and says why. Run it again and it continues there. k3s is never downgraded and never skips a minor version. Run it in `tmux` if your connection is shaky.
+
+Before each update, `shipli update` puts a database dump into `~/.config/shipli/dumps/` and an etcd snapshot named `pre-update-*` on the first node (the last five of each stay). `shipli update-nodes` adds etcd snapshots only. If the database is broken and only an update helps, `SHIPLI_SKIP_BACKUP=1 shipli update` goes ahead without a backup.
 
 ### Encrypt secrets
 
@@ -120,7 +136,7 @@ New clusters encrypt Kubernetes secrets in etcd. A cluster installed before Dece
 
 ### Mail
 
-With an SMTP server Shipli sends invites, links for a forgotten password, a mail to the owner when a deploy fails or an app keeps crashing, and an alarm to the admins when a backup is missing. Owners can turn their mails off under "Account" or with the link in each mail. Create this secret and restart Shipli:
+With an SMTP server Shipli sends invites, links for a forgotten password, a mail to the owner when a deploy fails or an app keeps crashing, and [alarms](#alarms). Owners can turn their mails off under "Account" or with the link in each mail. Create this secret and restart Shipli:
 
 ```sh
 kubectl -n shipli-system create secret generic shipli-smtp \
@@ -129,6 +145,24 @@ kubectl -n shipli-system rollout restart deploy/shipli
 ```
 
 Without it, the admin creates the links under "Users" and passes them on.
+
+### Alarms
+
+Shipli checks the cluster every minute and tells all admins in the interface, by mail and with a POST to `SHIPLI_ALERT_URL` (plain text, for example an [ntfy](https://ntfy.sh) topic; works without a mail server):
+
+| What | When |
+|---|---|
+| Disk of a node | 85 % full for 15 min (Kubernetes then cannot free enough by deleting images), urgent from 90 %. From 95 % Kubernetes stops apps |
+| Longhorn | a node has little or no room for more volumes, or a disk stops responding |
+| Volume | failed: at once. Missing copies: after 30 min |
+| Node | not ready for 5 min, or short of memory, disk or process IDs for 10 min. A cordoned node gets 30 min |
+| Database (Shipli and projects) | no primary for 10 min, or an instance missing for 30 min. Shipli's own database not reachable: after 5 min |
+| Certificate | 3 days overdue for renewal, urgent in the last 7 days |
+| Backup | see [Backups](#backups) |
+
+Related problems arrive together, open ones are repeated once a day, and you hear when everything is fine again. While a node is cordoned, volumes and databases get twice the time. Stopped projects and suspended users raise no alarms. The owner of a project gets a mail (once a week) when a folder or database is 85 % full or a certificate is not renewed; the admins hear about a user's certificate only if its DNS record is correct.
+
+Set `SHIPLI_ALERT_URL` in `~/.config/shipli/shipli.env` and run `shipli update`. "Send a test alarm" under "Monitoring" uses the same channels as a real one. If the whole cluster is down, nobody is left to send anything: have something outside, such as an uptime monitor, watch the Shipli address too.
 
 ### Backups
 
@@ -142,7 +176,79 @@ SHIPLI_BACKUP_TARGET=nfs://10.0.5.10:/volume1/shipli
 
 **S3:** set `SHIPLI_BACKUP_TARGET=s3://<bucket>@<region>/` and `SHIPLI_BACKUP_ENDPOINT`, and put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)).
 
-Run `shipli update` afterwards, it applies the target. The backup has to be on another machine than the Proxmox hosts, otherwise it is lost together with them.
+Run `shipli update` afterwards, it applies the target and the interface then shows the backups. The backup has to be on another machine than the Proxmox hosts, otherwise it is lost together with them.
+
+Keep a copy of `~/.config/shipli/` somewhere else too. It is not part of the backups, and without `data-key` (and `backup-s3` for S3) from it you cannot rebuild the cluster.
+
+### Restore
+
+All times are UTC. A restore never overwrites a volume: Shipli loads the backup into a new one, stops the app, swaps the two and starts the app again. If that fails, the previous volume goes back. After a success it stays for seven days and can be swapped back the same way.
+
+**One project.** The owner does it in the project under "Storage" or "Database": choose a backup, type the project name. Everything written since that backup is gone afterwards. The admin can do the same:
+
+```sh
+shipli restore list                                         # projects with backups
+shipli restore anna/blog database                           # backups of this database
+shipli restore anna/blog database 2026-12-01T10:00Z         # or: latest
+shipli restore anna/blog folder latest
+```
+
+Backups belong to the project, not to its name. When a project is deleted, nobody can restore its backups any more, not even with a new project of the same name.
+
+**The Shipli database** (users, projects, variables, domains). The interface is offline for a few minutes, apps keep running:
+
+```sh
+shipli restore shipli-db                      # list
+shipli restore shipli-db 2026-12-01T10:00Z
+shipli restore shipli-db undo                 # back to the state before
+```
+
+Projects created after that backup disappear from the interface, but their apps stay in the cluster. Delete them with `kubectl` or create the projects again.
+
+**The whole cluster on new VMs.** You need the backups (NAS or bucket) and your copy of `~/.config/shipli/`.
+
+1. Make sure the old VMs are gone or switched off for good: two clusters must not write to the same backup target.
+2. Put the folder back to `~/.config/shipli/` on the machine that runs the installer. In `shipli.env`, change `SHIPLI_NODES`, `SHIPLI_PVE_HOSTS` and `SHIPLI_VMIDS` if the new VMs get other addresses, hosts or IDs. Leave `data-key`, `backup-s3` and `SHIPLI_BACKUP_*` as they are.
+3. Install the version that was running (`SHIPLI_VERSION` in `shipli.env`). The installer finds the configuration; choose "Continue with these settings":
+   ```sh
+   export SHIPLI_VERSION=$(sed -n 's/^SHIPLI_VERSION=//p' ~/.config/shipli/shipli.env)
+   bash -c "$(curl -fsSL "https://raw.githubusercontent.com/lueli11/shipli/$SHIPLI_VERSION/install/proxmox.sh")"
+   ```
+4. Wait about ten minutes until Longhorn has read the backups, then restore the database. Take the newest line that says `earlier cluster`; the lines with `this cluster` are the new, empty database:
+   ```sh
+   shipli restore shipli-db
+   shipli restore shipli-db <time>
+   ```
+5. Restore all folders and databases. Shipli then builds every app again from GitHub, because the registry starts empty:
+   ```sh
+   shipli restore all
+   ```
+   It skips what is already there, so you can run it again if something failed.
+6. Create the secret `shipli-smtp` again if you use [mail](#mail). If the ingress IP or your public IP changed, adjust the port forwarding and DNS. Certificates follow by themselves; for a domain without one, open "Domains" in the project.
+
+## Move to Shipli
+
+You bring four things over: the repo, the variables, the database and the domain. Until the last step the old app keeps running and nothing changes for your visitors.
+
+1. **Repo:** create a project from the same GitHub repo. Shipli builds with Railpack or your Dockerfile, and the app has to listen on `$PORT`.
+2. **Database:** create one under "Database" in the project, large enough for old and new data. Then open "Import database" and either enter the connection URL of the old Postgres or upload a file: `.sql`, `.sql.gz` or the custom format of `pg_dump`. The import applies completely or not at all. A database that already has tables is only replaced after you type the project name.
+3. **Variables:** paste the whole `.env` file under "Variables" → "Many at once". Leave out the old `DATABASE_URL`: the app gets the new one from the database of the project.
+4. **Deploy** and test the app under its Shipli address.
+5. **Domain:** add it under "Domains" and set the DNS records Shipli shows you at your DNS provider. The certificate follows by itself.
+
+Whatever the old app writes after the import is missing in Shipli. If that matters, stop the old app, import once more, and only then switch the domain.
+
+| From | Variables | Database |
+|---|---|---|
+| **Vercel** | `vercel env pull .env.production --environment=production`. Vercel does not hand out variables marked as "Sensitive", enter those yourself | The connection string of your Neon database, without `-pooler` in the host name. Neon shows it when you turn off connection pooling |
+| **Railway** | The raw editor under "Variables" of the service | The variable `DATABASE_PUBLIC_URL` of the Postgres service. `DATABASE_URL` only works inside Railway |
+| **Heroku** | `heroku config -s -a <app> > .env` | `heroku config:get DATABASE_URL -a <app>`, or `heroku pg:backups:capture -a <app>` and `heroku pg:backups:download -a <app>`, then upload `latest.dump` |
+
+Any other Postgres up to version 18 works the same way if it is reachable from the internet over IPv4; otherwise upload a dump. From **Supabase** use the "Session pooler" URL. Shipli takes over your own tables, not Supabase Auth, Storage or Realtime, and refuses the import with a message if your tables depend on them.
+
+Roles, permissions, event triggers and publications of the old provider are left out, and so are extensions that only monitor it. If a table needs an extension Shipli does not have, the import stops and names it.
+
+Shipli keeps the connection URL only as a secret of the import job and deletes it once the job runs. The job lives in your namespace and has the same network rules as your apps, so it cannot reach private networks. MCP can set many variables at once, but takes no connection URLs.
 
 ## How it works
 
@@ -161,7 +267,7 @@ flowchart LR
 
 - **Builds** run as Kubernetes jobs in `shipli-builds` with rootless BuildKit and Railpack, and push to zot. Each user has their own zot account that can only write `<user>/**`. `scripts/zot-sync.ts` maintains these accounts under its own service account.
 - **Apps** run in `shipli-u-<user>` with Pod Security `restricted`, a ResourceQuota and a NetworkPolicy. Apps cannot reach other users, the nodes, the Kubernetes API or private networks. The cluster is IPv4 only; `infra/node-firewall.sh` blocks IPv6 between pods on every node, because network policies do not cover it there.
-- **Shipli itself** may only write into `shipli-u-*` and `shipli-builds`, enforced by a ValidatingAdmissionPolicy. It cannot read any secret. `infra/isolation-test.sh <user> <project>` checks all of this from inside a user's namespace.
+- **Shipli itself** may only write into `shipli-u-*` and `shipli-builds`, enforced by a ValidatingAdmissionPolicy. It cannot read any secret. Restoring backups is the job of a separate service (`scripts/restore-service.ts`) with its own account and policy: it checks again that a backup belongs to the project, and the S3 keys never leave Longhorn's namespace. `infra/isolation-test.sh <user> <project>` checks all of this from inside a user's namespace.
 - **The UI** is Next.js with Postgres, both in `shipli-system`, stored on Longhorn.
 
 ## Development

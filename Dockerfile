@@ -18,17 +18,19 @@ COPY --from=build /app/public ./public
 # Schema beim Start einspielen (CREATE/ALTER ... IF NOT EXISTS, also wiederholbar)
 COPY --from=build /app/db ./db
 COPY --from=build /app/scripts/db-init.ts ./scripts/db-init.ts
-COPY --from=build /app/src/db.ts ./src/db.ts
 # Werte in der Datenbank verschlüsseln, nach dem Ausrollen (infra/rollout.sh)
 COPY --from=build /app/scripts/seal.ts ./scripts/seal.ts
-COPY --from=build /app/src/crypt.ts ./src/crypt.ts
-# zot-sync läuft mit demselben Image als eigener Pod (deploy/shipli.yaml)
+# mit demselben Image als eigene Pods (deploy/shipli.yaml): zot-sync, Backup-Wächter und der Dienst, der Backups zurückholt
 COPY --from=build /app/scripts/zot-sync.ts ./scripts/zot-sync.ts
-COPY --from=build /app/src/zot-sync.ts /app/src/zot-config.json ./src/
-# Backup-Wächter, ebenso (CronJob backup-waechter)
 COPY --from=build /app/scripts/backup-check.ts ./scripts/backup-check.ts
-COPY --from=build /app/src/backup-check.ts ./src/backup-check.ts
+COPY --from=build /app/scripts/restore-service.ts ./scripts/restore-service.ts
+# shipli restore (install/restore.sh)
+COPY --from=build /app/scripts/restore.ts ./scripts/restore.ts
+# Die Skripte laufen ohne Bündeln, direkt aus src; was sie daraus einbinden, prüft src/image.test.ts. Next packt bcryptjs
+# und nodemailer in seine eigenen Dateien, darum fehlen sie in standalone
+COPY --from=build /app/src ./src
 COPY --from=build /app/node_modules/bcryptjs ./node_modules/bcryptjs
+COPY --from=build /app/node_modules/nodemailer ./node_modules/nodemailer
 # steht in der Fusszeile (src/version.ts); am Schluss, damit eine neue Version keine Schicht davor neu baut
 ARG SHIPLI_BUILD= SHIPLI_BUILD_REPO=
 ENV SHIPLI_BUILD=$SHIPLI_BUILD SHIPLI_BUILD_REPO=$SHIPLI_BUILD_REPO

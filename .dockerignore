@@ -5,3 +5,4 @@ node_modules
 infra
 deploy
 *.tsbuildinfo
+**/*.test.ts

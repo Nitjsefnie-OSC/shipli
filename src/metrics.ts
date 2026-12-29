@@ -1,9 +1,9 @@
 import https from 'node:https';
 import { CoreV1Api, KubeConfig } from '@kubernetes/client-node';
-import type { ReservedSql } from 'postgres';
 import { sql } from './db.ts';
 import { watchBackups } from './backup.ts';
 import { volumeOf } from './deploy.ts';
+import { leadership } from './leader.ts';
 import { imageBytesOf } from './limits.ts';
 
 // Messwerte kommen nur aus /stats/summary der Kubelets (wie Dokploys Sammler, aber ohne Docker-Socket).
@@ -15,13 +15,15 @@ const KEEP_DAILY = '13 months';
 
 type Counter = { rx: number; tx: number };
 type Summary = {
-  node: { nodeName: string; cpu?: { usageNanoCores?: number }; memory?: { workingSetBytes?: number }; fs?: { usedBytes?: number; capacityBytes?: number }; network?: { rxBytes?: number; txBytes?: number } };
+  node: { nodeName: string; cpu?: { usageNanoCores?: number }; memory?: { workingSetBytes?: number }; fs?: { usedBytes?: number; availableBytes?: number; capacityBytes?: number }; network?: { rxBytes?: number; txBytes?: number } };
   pods: { podRef: { name: string; namespace: string; uid: string }; cpu?: { usageNanoCores?: number }; memory?: { workingSetBytes?: number }; network?: { rxBytes?: number; txBytes?: number }; 'ephemeral-storage'?: { usedBytes?: number };
     volume?: { usedBytes?: number; capacityBytes?: number; pvcRef?: { name: string } }[] }[];
 };
-export type NodeRow = { node: string; cpu: number; cpu_total: number; memory: number; memory_total: number; disk: number; disk_total: number; rx: number; tx: number };
+export type NodeRow = { node: string; cpu: number; cpu_total: number; memory: number; memory_total: number; disk: number; disk_total: number; rx: number; tx: number;
+  disk_free: number | null }; // was das Kubelet als frei zählt; belegt und frei ergeben nicht das Ganze, 5 % sind für root reserviert
 export type PodRow = { user_id: number; project: string; pod: string; cpu: number; memory: number; disk: number; rx: number; tx: number;
-  folder: number | null; folder_total: number | null }; // dauerhafter Ordner: belegt und Grösse des Dateisystems
+  folder: number | null; folder_total: number | null; // dauerhafter Ordner: belegt und Grösse des Dateisystems
+  db: number | null; db_total: number | null }; // Volume der Datenbank-Instanz
 
 /** Zuwachs eines Zählers; nach einem Neustart beginnt er bei 0, dann zählt der neue Stand ganz. */
 export const delta = (prev: number | undefined, cur: number) => (prev === undefined ? 0 : cur < prev ? cur : cur - prev);
@@ -53,6 +55,7 @@ export function parseSummary(
     memory_total: capacity.memory,
     disk: n.fs?.usedBytes ?? 0,
     disk_total: n.fs?.capacityBytes ?? 0,
+    disk_free: n.fs?.availableBytes ?? null,
     ...count(`node/${n.nodeName}`, n.network),
   };
   const pods: PodRow[] = [];
@@ -62,6 +65,8 @@ export function parseSummary(
     if (userId === undefined) continue;
     const project = projectOfPod(name);
     const folder = p.volume?.find((v) => v.pvcRef?.name === volumeOf(project));
+    // CloudNativePG nennt Pod und Volume einer Instanz gleich: <projekt>-db-<n>
+    const database = /-db-\d+$/.test(name) ? p.volume?.find((v) => v.pvcRef?.name === name) : undefined;
     pods.push({
       user_id: userId,
       project,
@@ -71,6 +76,8 @@ export function parseSummary(
       disk: p['ephemeral-storage']?.usedBytes ?? 0,
       folder: folder?.usedBytes ?? null,
       folder_total: folder?.capacityBytes ?? null,
+      db: database?.usedBytes ?? null,
+      db_total: database?.capacityBytes ?? null,
       ...count(`pod/${uid}`, p.network),
     });
   }
@@ -159,35 +166,6 @@ export async function collect(kc: KubeConfig): Promise<{ nodes: number; pods: nu
   return { nodes: nodeRows.length, pods: podRows.length, errors };
 }
 
-const LEADER_LOCK = 7462;
-let leader: ReservedSql | undefined;
-
-/**
- * Nur eine Replika misst (sonst doppelte Zeilen und falsche Netzraten, prev gilt pro Prozess). Wer die Sperre hat,
- * behält sie auf seiner eigenen Verbindung, bis diese abbricht (Pod weg, Umschaltung der DB); dann übernimmt eine andere.
- */
-async function leading(): Promise<boolean> {
-  if (leader) {
-    try {
-      await leader`SELECT 1`;
-      return true;
-    } catch {
-      leader.release();
-      leader = undefined;
-    }
-  }
-  const conn = await sql.reserve();
-  try {
-    const [{ ok }] = await conn<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(${LEADER_LOCK}) AS ok`;
-    if (ok) {
-      leader = conn;
-      return true;
-    }
-  } catch { /* DB gerade nicht erreichbar: nächste Runde */ }
-  conn.release();
-  return false;
-}
-
 /** Startet die Messung im Prozess von Next.js; misst nur auf der Replika mit der Sperre. */
 export function startCollector(): void {
   const g = globalThis as { shipliCollector?: NodeJS.Timeout };
@@ -195,16 +173,24 @@ export function startCollector(): void {
   const kc = new KubeConfig();
   kc.loadFromDefault();
   let lastError = '';
-  const run = () => leading().then(async (lead) => {
-    if (!lead) return { nodes: 0, pods: 0, errors: [] };
+  // nur eine Replika misst (sonst doppelte Zeilen und falsche Netzraten, prev gilt pro Prozess)
+  const lead = leadership(process.env.DATABASE_URL as string);
+  const run = () => lead.check().then(async ({ db, leads }) => {
+    // dynamisch: hängt über alarm.ts und deploy.ts an dieser Datei
+    const { watchCluster, watchDatabase } = await import('./cluster-alarm.ts');
+    void watchDatabase(kc, db);
+    if (!db || !leads) return { nodes: 0, pods: 0, errors: [] };
     // nicht abwarten: ein hängender Mailserver soll die Messung nicht anhalten
     void watchBackups(kc);
+    void watchCluster(kc, db);
     // dynamisch: projects.ts hängt über deploy.ts an dieser Datei
     const { failStaleDeploys, resumePending } = await import('./projects.ts');
     const { watchCrashes } = await import('./alarm.ts');
     void watchCrashes(kc).catch((err) => console.warn(`Abgestürzte Apps: ${(err as Error).message}`));
     await failStaleDeploys();
     await resumePending();
+    const { syncImports } = await import('./db-import.ts');
+    void syncImports().catch((err) => console.warn(`Importe: ${(err as Error).message}`));
     return collect(kc);
   }).then(
     (r) => {
