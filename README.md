@@ -66,9 +66,10 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/lueli11/shipli/main/inst
 
 It asks a few questions, then:
 
-1. creates **one VM** or **three VMs (HA)** from the Ubuntu 24.04 cloud image. In HA mode each VM goes to a different Proxmox host of your cluster.
-2. installs k3s with embedded etcd, kube-vip, Longhorn, cert-manager and zot.
-3. deploys Shipli and prints the URL and the admin's initial password.
+1. checks the Proxmox hosts, the network and DNS before it creates anything. Every problem comes with what to do about it, and you can change a value without starting over.
+2. creates **one VM** or **three VMs (HA)** from the Ubuntu 24.04 cloud image, and checks DNS, internet, the connection between the VMs and the speed of the disk in there. In HA mode each VM goes to a different Proxmox host.
+3. installs k3s with embedded etcd, kube-vip, Longhorn, cert-manager and zot.
+4. deploys Shipli and prints the URL and the admin's initial password.
 
 You need:
 
@@ -80,9 +81,11 @@ You need:
 - private addresses for the VMs (10/8, 172.16/12 or 192.168/16): the network policies keep apps away from private networks, not from public node addresses
 - better a VLAN of its own for the VMs. Devices in the same network can reach the cluster's internal network, and during the install the script trusts the SSH host key a new VM shows first
 
-The machine running the installer must reach the VMs over SSH. If your Proxmox hosts cannot reach the VM network (separate VLANs with a firewall), run the same command on any Linux machine that can, with root SSH access to the Proxmox hosts, and name them: `SHIPLI_PVE_HOSTS="pve1 pve2 pve3"`. That also works for Proxmox hosts that are not in a cluster.
+For HA you run the command on **one** of the three Proxmox hosts. They do not have to be in a Proxmox cluster: enter the IPs of the other two, and the installer asks for their root password once and uses an SSH key from then on. If a host does not allow a login with a password, it shows you the one line to run there instead. Storage and bridge need the same name on all three.
 
-Every step is idempotent. If the installer stops, run it again and it continues where it stopped. To skip the questions, set the values as `SHIPLI_*` environment variables (see [`install/shipli.env.example`](install/shipli.env.example)) and add `SHIPLI_YES=1`.
+The machine running the installer must reach the VMs over SSH. If your Proxmox hosts cannot reach the VM network (separate VLANs with a firewall), run the same command on any Linux machine that can, and name the hosts: `SHIPLI_PVE_HOSTS="pve1 pve2 pve3"`.
+
+Every step is idempotent. If the installer stops, run it again: it continues where it stopped, or lets you change the values as long as the installation has never finished (it asks before it deletes the VMs it had created). To skip the questions, set the values as `SHIPLI_*` environment variables (see [`install/shipli.env.example`](install/shipli.env.example)) and add `SHIPLI_YES=1`.
 
 The single-node setup can grow into the HA setup later.
 
