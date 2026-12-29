@@ -186,12 +186,14 @@ check_hosts() {
 # preflight <ab VM-Nummer>: zeigt alles auf einmal. 0: weiter, 1: Werte ändern
 preflight() {
   local found choice
+  notes=""   # für die letzte Frage in configure: deren Fenster verdeckt, was hier steht
   [ -z "${SHIPLI_SKIP_CHECKS:-}" ] || return 0
   while :; do
     echo "Checking the Proxmox hosts, the network and DNS …"
     found=$(check_hosts "$1"; [ "$1" != 1 ] || check_dns "$SHIPLI_HOST" "$SHIPLI_PUBLIC_IP")
+    notes=$(show_problems "$found")
     [ -n "$found" ] || return 0
-    show_problems "$found"
+    echo "$notes"
     if [ "$(problems ERROR "$found")" -gt 0 ]; then
       [ -z "${SHIPLI_YES:-}" ] || die "the checks above failed, nothing was created (SHIPLI_SKIP_CHECKS=1 skips them)"
       choice=$(menu "Some checks failed, nothing was created yet:
@@ -303,7 +305,8 @@ Per VM:     ${SHIPLI_VM_CORES:-4} cores, ${SHIPLI_VM_MEMORY:-8192} MB RAM, ${SHI
 Network:    $SHIPLI_BRIDGE${SHIPLI_VLAN:+, VLAN $SHIPLI_VLAN}, gateway $SHIPLI_GATEWAY/$SHIPLI_PREFIX, DNS $SHIPLI_DNS
 API / ingress: $SHIPLI_API_VIP / $SHIPLI_INGRESS_IP
 Interface:  https://$SHIPLI_HOST (admin $SHIPLI_ADMIN_EMAIL)
-
+${notes:+$notes
+}
 Nothing answers on these IPs right now. Make sure that your router does not hand them out by DHCP." go "Install" change "Change the values") || choice=quit
       case $choice in go) break ;; quit) die "cancelled, nothing was created" ;; esac
     fi
