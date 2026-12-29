@@ -224,7 +224,8 @@ SHIPLI_ADMIN_EMAIL=ich@example.com\nSHIPLI_PUBLIC_IP=203.0.113.7\nSHIPLI_DOMAIN=
 
 test('Installer im Hintergrund: scheitert er, stehen Schritt, Grund und der nächste Befehl da', { skip: !bash5 }, (t) => {
   const stubs = { ...proxmox(), qm: 'exit 1' };
-  stubs.bash = stubs.bash.replace('*pvesm*)', '*"qm create"*) echo "storage kaputt" >&2; exit 1;;\n  *pvesm*)');
+  // sleep steht für die VM: sie läuft weiter und darf die Sperre des Installers nicht behalten
+  stubs.bash = stubs.bash.replace('*pvesm*)', '*"qm create"*) sleep 20 >/dev/null 2>&1 & echo "storage kaputt" >&2; exit 1;;\n  *pvesm*)');
   const { out, status, read } = install(t, stubs, [], { SHIPLI_YES: '1' }, saved);
   assert.match(out, /You can close this window/);
   assert.match(out, /✖ Stopped at: 1 of 4: virtual machines/);
