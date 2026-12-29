@@ -126,6 +126,7 @@ test('Protokoll 2026-07-28: gleiche Tools, gleiche Rechte, kein offener Stream',
   const { token } = await newUser('neu');
   const found = await modern(token, 'server/discover');
   assert.equal(found.status, 200);
+  assert.match(found.type!, /^application\/json/);
   assert.ok(found.body.result.supportedVersions.includes('2026-07-28'));
   const names = (tools: { name: string }[]) => tools.map((t) => t.name);
   assert.deepEqual(names((await modern(token, 'tools/list')).body.result.tools), names(JSON.parse((await rpc(token, 'tools/list')).body).result.tools));

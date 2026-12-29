@@ -325,5 +325,5 @@ export async function handleMcp(req: Request, background: Background): Promise<R
     await mcpServer(user, background).connect(transport);
     return transport.handleRequest(req);
   }
-  return createMcpHandler(() => mcpServer(user, background), { legacy: 'reject', responseMode: 'json', maxSubscriptions: 0 }).fetch(req);
+  return createMcpHandler(() => mcpServer(user, background), { legacy: 'reject', maxSubscriptions: 0 }).fetch(req);
 }
