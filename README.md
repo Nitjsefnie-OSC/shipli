@@ -132,7 +132,17 @@ Without it, the admin creates the links under "Users" and passes them on.
 
 ### Backups
 
-Backups are off until you give Shipli an S3 bucket. Set `SHIPLI_BACKUP_TARGET` and `SHIPLI_BACKUP_ENDPOINT` in `~/.config/shipli/shipli.env`, put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)) and run `infra/manifests-sync.sh --apply` from `~/shipli/current`. Longhorn then saves all volumes hourly and daily, and the Shipli database is dumped every hour.
+Backups are off until you give Shipli a target: a NAS (NFS) or an S3 bucket. Longhorn then saves all volumes hourly and daily, and the Shipli database is dumped every hour.
+
+**NAS:** share a folder over NFSv4 and give the VM addresses (`SHIPLI_NODES`) read and write access as root (no root squash). NFS has no password and the backups are not encrypted, so allow only these addresses. Then set in `~/.config/shipli/shipli.env`:
+
+```sh
+SHIPLI_BACKUP_TARGET=nfs://10.0.5.10:/volume1/shipli
+```
+
+**S3:** set `SHIPLI_BACKUP_TARGET=s3://<bucket>@<region>/` and `SHIPLI_BACKUP_ENDPOINT`, and put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)).
+
+Run `shipli update` afterwards, it applies the target. The backup has to be on another machine than the Proxmox hosts, otherwise it is lost together with them.
 
 ## How it works
 

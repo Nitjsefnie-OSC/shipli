@@ -47,7 +47,7 @@ function describe(step: Step, t: T): Text {
     };
     case 'backup': return {
       title: t('Backups einschalten'),
-      text: t('Ohne Ziel gibt es keine. Du brauchst einen S3-Bucket und trägst ihn auf dem Server ein.'),
+      text: t('Shipli sichert stündlich auf dein NAS (NFS) oder in einen S3-Bucket. Das Ziel trägst du auf dem Server ein.'),
       href: 'https://github.com/lueli11/shipli#backups', action: t('Anleitung'),
     };
   }
