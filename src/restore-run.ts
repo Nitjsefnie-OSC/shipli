@@ -437,6 +437,9 @@ async function bind(k: Clients, job: Job, target: Target, pvc: V1PersistentVolum
   const claimRef = { apiVersion: 'v1', kind: 'PersistentVolumeClaim', namespace, name: meta.name };
   const pv: V1PersistentVolume | undefined = await find(k.core.readPersistentVolume({ name: target.volume }));
   if (!pv) {
+    // Beim Zurücktauschen ist das aufbewahrte Volume weg, aber den bisherigen Stand gibt es noch. Ein gewöhnlicher Fehler
+    // zählte nicht zur Frist und hinge für immer
+    if (job.state.reuse && job.step === 'tauschen') throw new Stop('Dieses Backup gibt es nicht mehr, wähle ein anderes');
     if (!target.volume.startsWith(PREFIX)) throw new Error(`PersistentVolume ${target.volume} fehlt`);
     await k.core.createPersistentVolume({ body: {
       apiVersion: 'v1', kind: 'PersistentVolume',
@@ -506,12 +509,17 @@ async function finish(k: Clients, job: Job, result: 'done' | 'failed'): Promise<
   });
 }
 
-/** Ausgetauschte Volumes löschen, deren Zeit um ist. Massgebend ist das PV: die Datenbank kann inzwischen älter sein. */
+/**
+ * Ausgetauschte Volumes löschen, deren Zeit um ist. Massgebend ist das PV: die Datenbank kann inzwischen älter sein.
+ * Eines, das gerade zurückgetauscht wird, bleibt bis zum Ende des Auftrags, auch wenn seine Frist dabei abläuft.
+ */
 export async function expireKept(k: Clients, now = new Date()): Promise<void> {
   const pvs = await k.core.listPersistentVolume({ labelSelector: `${KEPT}=true` });
   for (const pv of pvs.items) {
     const until = pv.metadata?.annotations?.[KEPT_UNTIL];
     if (!until || !(new Date(until) < now)) continue;
+    const [inUse] = await sql`SELECT 1 FROM restores WHERE source = ${pv.metadata!.name!} AND status IN ('waiting', 'running')`;
+    if (inUse) continue;
     await release(k, pv.metadata!.name!);
     await sql`UPDATE project_volumes SET kept_until = NULL WHERE volume = ${pv.metadata!.name!}`;
     console.log(`Ausgetauschtes Volume ${pv.metadata!.name} gelöscht, ${KEEP_DAYS} Tage nach dem Zurückholen`);
