@@ -6,7 +6,8 @@ import ts from 'typescript';
 import { acceptInvite, createInvite, userBySession, type User } from './auth.ts';
 import { createDatabase, deleteDatabase, getDatabase, setDatabaseEnv } from './databases.ts';
 import { dumpDatabase } from './db-dump.ts';
-import { addDomains, checkDomains, listDomains, removeDomain, setGoogleVerification, setPrimaryDomain } from './domains.ts';
+import { addDomains, checkDomains, listDomains, removeDomain, setGoogleVerification, setPrimaryDomain, testDomain } from './domains.ts';
+import { translator } from './i18n.ts';
 import { createProject, deleteProject, getDeployment, getProject, listDeployments, listEnvKeys, removeVolume, rollbackTargets, setBuild, setEnv, setStopped, setVolume, startDeploy, startRollback, unsetEnv } from './projects.ts';
 import { sql } from './db.ts';
 
@@ -63,6 +64,7 @@ const CALLS: Record<string, (user: User, t: Target) => Promise<unknown>> = {
   removeDomain: (u, t) => removeDomain(u, t.project, t.domain),
   setGoogleVerification: (u, t) => setGoogleVerification(u, t.project, 'google1a2b3c4d5e6f7a8b.html'),
   checkDomains: (u, t) => checkDomains(u, t.project),
+  testDomain: (u, t) => testDomain(u, t.project, t.domain, translator('de')),
   getDatabase: (u, t) => getDatabase(u.id, t.project),
   createDatabase: (u, t) => createDatabase(u, t.project, 1024),
   setDatabaseEnv: (u, t) => setDatabaseEnv(u, t.project, 'NEU'),

@@ -1,9 +1,11 @@
+import { Suspense } from 'react';
 import { githubApp, listRepos, type Repo } from '../src/github.ts';
 import { listProjects } from '../src/projects.ts';
 import { createProjectAction } from './actions.ts';
 import { requireUser } from './session.ts';
 import { ErrorBox } from './error-box.tsx';
 import { Status } from './status.tsx';
+import { FirstSteps } from './first-steps.tsx';
 import { PageHead } from './page-head.tsx';
 import { GithubIcon } from './github-icon.tsx';
 import { Submit } from './submit.tsx';
@@ -27,6 +29,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   return (
     <main>
       <PageHead icon="projects" color="var(--t-projects)" title={t('Projekte')} question={t('Was läuft gerade?')} />
+      {/* fragt DNS und Cluster, die Seite wartet nicht darauf */}
+      <Suspense fallback={null}><FirstSteps user={user} /></Suspense>
       {projects.length === 0 ? (
         <p className="card rise p-5 text-muted" style={{ ['--i' as string]: 1 }}>{t('Noch keine Projekte. Leg unten dein erstes an.')}</p>
       ) : (
@@ -49,7 +53,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
         </ul>
       )}
 
-      <section className="card rise mt-8 p-5" style={{ ['--i' as string]: projects.length + 1 }}>
+      <section id="neu" className="card rise mt-8 p-5" style={{ ['--i' as string]: projects.length + 1 }}>
         <h2 className="label mb-4">{t('Neues Projekt')}</h2>
         <ErrorBox error={error || repoError} />
         <form action={createProjectAction} className="flex flex-wrap items-end gap-3">
