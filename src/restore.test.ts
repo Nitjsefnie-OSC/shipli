@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { KubeConfig, loadAllYaml } from '@kubernetes/client-node';
 import { sql } from './db.ts';
 import { EN } from './en.ts';
-import { lastRestore, listBackups, startRestore, withoutTwins, type Kind } from './restore.ts';
+import { lastRestore, listBackups, startRestore, untilSynced, withoutTwins, type Kind } from './restore.ts';
 import { activeJobs, advance, belongsTo, clients, expireKept, PREFIX, syncBackups } from './restore-run.ts';
 import { restoreAll } from './restore-all.ts';
 import { deleteProject, setStopped, startDeploy, startPending } from './projects.ts';
@@ -534,6 +534,25 @@ test('Datenbank von Shipli älter als der Tausch: ein späteres Backup des ausge
   const [again] = await sql`SELECT kept_until FROM project_volumes WHERE volume = ${s.v}`;
   assert.equal(again.kept_until.getTime(), before[0].kept_until.getTime());
 
+  // ein noch älterer Dump kennt das Volume gar nicht: sein Backup gehört trotzdem zum Projekt
+  const pvc = get('persistentvolumeclaims', 'blog-data', s.ns)!;
+  drop('persistentvolumeclaims', pvc);
+  await sql`DELETE FROM project_volumes WHERE volume = ${now}`;
+  await syncBackups(k); // ohne volumeCreated ist nicht belegt, dass es nicht von einem früheren Projekt stammt
+  assert.equal((await listBackups(user.id, s.id, 'folder')).some((b) => b.source === 'richtig'), false);
+  const right = get('backups', 'richtig', 'longhorn-system')!;
+  right.status.volumeCreated = new Date(Date.now() - 24 * 3600_000).toISOString(); // älter als das Projekt
+  await syncBackups(k);
+  assert.equal((await listBackups(user.id, s.id, 'folder')).some((b) => b.source === 'richtig'), false);
+  right.status.volumeCreated = new Date(Date.now() + 1000).toISOString();
+  const [failed] = await sql`INSERT INTO restores (project_id, kind, source, at, status, state) VALUES (${s.id}, 'folder', 'x', now(), 'failed', ${sql.json({ volume: now })}) RETURNING id`;
+  await syncBackups(k);
+  assert.equal((await listBackups(user.id, s.id, 'folder')).some((b) => b.source === 'richtig'), false);
+  await sql`DELETE FROM restores WHERE id = ${failed.id}`;
+  await syncBackups(k);
+  assert.equal((await listBackups(user.id, s.id, 'folder')).some((b) => b.source === 'richtig'), true);
+  put('persistentvolumeclaims', pvc);
+
   // umgekehrt: der Dump kennt das Zurücktauschen nicht, das benutzte Volume gilt darin als ausgetauscht
   await sql`UPDATE project_volumes SET replaced_at = now() - interval '1 day' WHERE volume = ${now}`;
   await syncBackups(k);
@@ -549,6 +568,17 @@ test('Longhorn räumt ein Backup auf: es verschwindet aus der Liste, eine leere 
   backup('anderes', 'vol-x', 'zot', 'zot-0', '2026-12-01T10:00:00Z');
   await syncBackups(k);
   assert.equal((await listBackups(s.user.id, s.id, 'folder')).length, 0);
+});
+
+test('auf eine frische Liste der Backups warten', { skip }, async () => {
+  await setup('folder'); // gleicht ab
+  await untilSynced(5, 50);
+  await sql`UPDATE settings SET value = ${sql.json({ at: new Date(Date.now() - 10 * 60_000).toISOString() })} WHERE key = 'backups-synced'`;
+  await assert.rejects(untilSynced(5, 50), /Liste der Backups/);
+  // antwortet Longhorn mit einer leeren Liste, hat es das Ziel noch nicht gelesen
+  store.clear();
+  await syncBackups(k);
+  await assert.rejects(untilSynced(5, 50), /Liste der Backups/);
 });
 
 test('während des Zurückholens: kein Deploy, Stoppen oder Löschen, ein Push wartet', { skip }, async () => {

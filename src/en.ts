@@ -814,6 +814,7 @@ export const EN: Record<string, string> = {
   'Es wird gerade ein Backup zurückgeholt, bitte warten bis es fertig ist': 'A backup is being restored, please wait until it has finished',
   'Auf diesem Shipli sind keine Backups eingerichtet': 'This Shipli has no backups set up',
   'Zum Zurückholen genau "{0}" eintippen': 'Type exactly "{0}" to restore',
+  'Die Liste der Backups liess sich nicht einlesen. Den Grund zeigt: kubectl -n shipli-system logs deploy/wiederherstellen': 'The list of backups could not be read. To see why: kubectl -n shipli-system logs deploy/wiederherstellen',
   'Dieses Backup gibt es nicht mehr, wähle ein anderes': 'This backup no longer exists, choose another one',
   'Lege zuerst wieder einen dauerhaften Ordner an': 'Create a persistent folder again first',
   'Lege zuerst wieder eine Datenbank an': 'Create a database again first',

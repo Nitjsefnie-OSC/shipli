@@ -297,7 +297,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_import_per_project ON database_imports (pr
 
 -- Wiederherstellen aus Backups (src/restore.ts, scripts/restore-service.ts). Welches Longhorn-Volume je zu welchem Projekt
 -- gehörte: Volume-Namen sind einmalig, Projektnamen nicht. Mit dem Projekt gehen die Zeilen, und danach kann niemand mehr
--- seine Backups zurückholen, auch nicht über ein neues Projekt mit demselben Namen
+-- seine Backups zurückholen, auch nicht über ein neues Projekt mit demselben Namen. Fehlen Zeilen, weil diese Datenbank
+-- aus einem Backup kommt, trägt adopt() in src/restore-run.ts sie nach
 CREATE TABLE IF NOT EXISTS project_volumes (
   volume text PRIMARY KEY,
   project_id int NOT NULL REFERENCES projects ON DELETE CASCADE,

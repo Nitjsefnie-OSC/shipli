@@ -49,6 +49,18 @@ export async function listBackups(userId: number, projectId: number, kind: Kind)
   ].slice(0, 100);
 }
 
+/** Eintrag in settings: so frisch ist volume_backups. */
+export const SYNCED = 'backups-synced';
+
+/** Wartet, bis der Dienst die Liste der Backups eingelesen hat. Kommt die Datenbank aus einem Backup, ist die Liste darin alt. */
+export async function untilSynced(ms = 2000, timeout = 5 * 60_000): Promise<void> {
+  for (const end = Date.now() + timeout; ; await new Promise((r) => setTimeout(r, ms))) {
+    const [ok] = await sql`SELECT 1 FROM settings WHERE key = ${SYNCED} AND (value->>'at')::timestamptz > now() - interval '2 minutes'`.catch(() => []);
+    if (ok) return;
+    if (Date.now() > end) throw new Error('Die Liste der Backups liess sich nicht einlesen. Den Grund zeigt: kubectl -n shipli-system logs deploy/wiederherstellen');
+  }
+}
+
 /** Letzter Auftrag dieser Art, samt Fortschritt; stalled: der Dienst hat sich seit 2 min nicht gemeldet. */
 export async function lastRestore(userId: number, projectId: number, kind: Kind): Promise<Restore | undefined> {
   if (!isId(projectId)) return undefined;

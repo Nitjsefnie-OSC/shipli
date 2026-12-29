@@ -20,7 +20,7 @@ import { sql } from './db.ts';
 import { dbManifests } from './databases.ts';
 import { dbOf, labels, namespaceOf, volumeOf } from './deploy.ts';
 import { parseQuantity } from './metrics.ts';
-import type { Kind } from './restore.ts';
+import { SYNCED, type Kind } from './restore.ts';
 
 /** Nur Volumes mit diesem Anfang darf der Dienst anlegen und löschen (Policy shipli-wiederherstellen). */
 export const PREFIX = 'shipli-r-';
@@ -48,7 +48,7 @@ const code = (err: unknown) => (err as { code?: unknown }).code;
 const find = <T>(p: Promise<T>): Promise<T | undefined> => p.catch((err) => { if (code(err) === 404) return undefined; throw err; });
 const gone = async (p: Promise<unknown>) => (await find(p.then(() => true))) === undefined;
 
-type LonghornBackup = { metadata: { name: string }; status?: { state?: string; url?: string; volumeName?: string; volumeSize?: string; snapshotCreatedAt?: string; labels?: Record<string, string> | null } };
+type LonghornBackup = { metadata: { name: string }; status?: { state?: string; url?: string; volumeName?: string; volumeSize?: string; snapshotCreatedAt?: string; volumeCreated?: string; labels?: Record<string, string> | null } };
 type LonghornVolume = { spec: { size: string }; status?: { state?: string; robustness?: string; restoreInitiated?: boolean; restoreRequired?: boolean; conditions?: { type: string; status: string; reason?: string }[] | null } };
 type LonghornEngine = { status?: { restoreStatus?: Record<string, { progress?: number; error?: string }> | null } };
 type CnpgCluster = { metadata: { name: string; namespace: string; deletionTimestamp?: string; annotations?: Record<string, string> }; status?: { phase?: string; readyInstances?: number; currentPrimary?: string } };
@@ -520,6 +520,7 @@ export async function expireKept(k: Clients, now = new Date()): Promise<void> {
 
 /** Trägt ein, welches Volume welchem Projekt gehört und welche Backups es davon gibt. */
 export async function syncBackups(k: Clients): Promise<void> {
+  const [{ now }] = await sql<{ now: Date }[]>`SELECT now()`;
   const clusters = (await k.custom.listCustomObjectForAllNamespaces({ group: CNPG.group, version: CNPG.version, resourcePlural: CNPG.plural }) as { items: CnpgCluster[] }).items;
   const primaries = new Map(clusters.map((c) => [`${c.metadata.namespace}/${c.metadata.name}`, c.status?.currentPrimary]));
   const pvcs = (await k.core.listPersistentVolumeClaimForAllNamespaces()).items.filter((p) => p.metadata!.namespace!.startsWith('shipli-u-') && p.spec?.volumeName && !p.metadata!.deletionTimestamp);
@@ -551,6 +552,7 @@ export async function syncBackups(k: Clients): Promise<void> {
   }
 
   const all = (await k.custom.listNamespacedCustomObject({ ...LONGHORN, plural: 'backups' }) as { items: LonghornBackup[] }).items;
+  await adopt(all);
   const owned = new Map((await sql<{ volume: string; kind: Kind; user: string; project: string }[]>`
     SELECT v.volume, v.kind, u.name AS "user", p.name AS project FROM project_volumes v JOIN projects p ON p.id = v.project_id JOIN users u ON u.id = p.user_id`).map((r) => [r.volume, r]));
   const known = new Set((await sql<{ name: string }[]>`SELECT name FROM volume_backups`).map((r) => r.name));
@@ -569,4 +571,24 @@ export async function syncBackups(k: Clients): Promise<void> {
   }
   // was übrig ist, hat Longhorn aufgeräumt; antwortet es mit einer leeren Liste, ist eher das Ziel gerade weg
   if (all.length && known.size) await sql`DELETE FROM volume_backups WHERE name IN ${sql([...known])}`;
+  if (all.length) await sql`INSERT INTO settings (key, value) VALUES (${SYNCED}, ${sql.json({ at: now.toISOString() })}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+}
+
+/**
+ * Volumes, die es nur noch als Backup gibt und die diese Datenbank nicht kennt: sie kommt aus einem Backup von vorher.
+ * Dieselbe Regel wie oben bei den PVCs: der Name passt, und das erste Backup ist jünger als das Projekt. volumeCreated ist
+ * trotz des Namens die Zeit des ersten Backups. Namen gelöschter Konten vergibt Shipli nie wieder (deleted_names).
+ */
+async function adopt(all: LonghornBackup[]): Promise<void> {
+  // ein Volume aus einem gescheiterten Zurückholen war nie der Stand des Projekts
+  const skip = new Set((await sql<{ volume: string }[]>`SELECT volume FROM project_volumes UNION SELECT state->>'volume' FROM restores WHERE status <> 'done' AND state->>'volume' IS NOT NULL`).map((r) => r.volume));
+  const unknown = new Map(all.filter((b) => b.status?.state === 'Completed' && b.status.volumeName && b.status.volumeCreated && !skip.has(b.status.volumeName)).map((b) => [b.status!.volumeName!, b]));
+  if (!unknown.size) return;
+  const projects = await sql<{ id: number; user: string; name: string; created_at: Date }[]>`SELECT p.id, u.name AS "user", p.name, p.created_at FROM projects p JOIN users u ON u.id = p.user_id`;
+  for (const [volume, b] of unknown) {
+    for (const kind of ['folder', 'database'] as const) {
+      const p = projects.find((x) => x.created_at < new Date(b.status!.volumeCreated!) && belongsTo(b, x.user, x.name, kind));
+      if (p) await sql`INSERT INTO project_volumes (volume, project_id, kind) VALUES (${volume}, ${p.id}, ${kind}) ON CONFLICT DO NOTHING`;
+    }
+  }
 }

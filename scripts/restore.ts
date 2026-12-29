@@ -1,7 +1,7 @@
 // Backups zurückholen auf der Kommandozeile, im Pod von Shipli. Aufgerufen von install/restore.sh (shipli restore …).
 import { sql } from '../src/db.ts';
 import { translator } from '../src/i18n.ts';
-import { isKind, listBackups, startRestore, type Kind } from '../src/restore.ts';
+import { isKind, listBackups, startRestore, untilSynced, type Kind } from '../src/restore.ts';
 import { follow, restoreAll } from '../src/restore-all.ts';
 import type { User } from '../src/auth.ts';
 
@@ -25,6 +25,7 @@ async function one(path: string, k: Kind) {
   const [userName, name] = path.split('/');
   const [p] = await sql<(User & { project_id: number })[]>`SELECT u.id, u.email, u.name, p.id AS project_id FROM projects p JOIN users u ON u.id = p.user_id WHERE u.name = ${userName} AND p.name = ${name}`;
   if (!p) throw new Error(`no project ${path}`);
+  if (time === 'latest') await untilSynced();
   const backups = await listBackups(p.id, p.project_id, k);
   if (!time) {
     if (!backups.length) throw new Error(`no backups of the ${k} of ${path}`);
@@ -44,7 +45,7 @@ async function one(path: string, k: Kind) {
 try {
   if (target === 'list') await list();
   else if (target === 'all') {
-    const bad = await restoreAll((line) => console.log(en(line)));
+    const bad = await restoreAll((line) => console.log(line.replace(/(?<=: FAILED, ).*/s, (m) => en(m))));
     if (bad) throw new Error(`${bad} project(s) are not complete, see above. Run it again after fixing the cause, finished ones are skipped`);
   } else if (target?.includes('/') && isKind(kind ?? '')) await one(target, kind as Kind);
   else usage();

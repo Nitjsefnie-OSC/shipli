@@ -6,7 +6,7 @@ import { apply, dbOf, namespaceManifests, namespaceOf, volumeOf } from './deploy
 import { dbManifests, refreshDbPolicy, type Database } from './databases.ts';
 import { checkDomains } from './domains.ts';
 import { getLimits } from './limits.ts';
-import { lastRestore, listBackups, startRestore, type Kind, type Restore } from './restore.ts';
+import { lastRestore, listBackups, startRestore, untilSynced, type Kind, type Restore } from './restore.ts';
 import type { User } from './auth.ts';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -41,9 +41,12 @@ export async function restoreAll(say: (line: string) => void, ms = 2000, only?: 
       (SELECT sha FROM deployments WHERE project_id = p.id AND status = 'done' AND sha IS NOT NULL ORDER BY id DESC LIMIT 1) AS sha
     FROM projects p JOIN users u ON u.id = p.user_id ${only ? sql`WHERE u.id IN ${sql(only)}` : sql``} ORDER BY u.name, p.name`;
   let bad = 0;
+  let synced: Promise<void> | undefined;
 
   const restore = async (p: Project, user: User, kind: Kind): Promise<void> => {
     const at = `${p.user}/${p.name} ${kind}`;
+    // sonst holte es einen älteren Stand oder hielte das Projekt für eines ohne Backup
+    await (synced ??= untilSynced());
     const [backup] = await listBackups(user.id, p.id, kind);
     if (!backup) {
       say(`${at}: no backup, starting empty`);
