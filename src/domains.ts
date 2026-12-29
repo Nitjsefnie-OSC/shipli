@@ -3,6 +3,8 @@ import { sql } from './db.ts';
 import { apply, labels, namespaceManifests, namespaceOf } from './deploy.ts';
 import { getLimits } from './limits.ts';
 import type { User } from './auth.ts';
+import type { T } from './i18n.ts';
+import { testOutside } from './outside.ts';
 
 const MAX_PER_PROJECT = 5;
 const publicIp = () => process.env.SHIPLI_PUBLIC_IP ?? '';
@@ -416,4 +418,14 @@ export async function checkDomains(user: User, projectId: number): Promise<Domai
       txt: { name: `_shipli.${apex ?? d.name}`, value: token },
     };
   });
+}
+
+/** Ruft eine Domain wirklich von aussen auf. Erst mit Zertifikat: ohne Nachweis könnte sonst jeder fremde Adressen testen lassen. */
+export async function testDomain(user: User, projectId: number, domainId: number, t: T, outside = testOutside, check = checkDomains): Promise<{ ok: boolean; text: string }> {
+  const d = (await check(user, projectId))?.find((x) => x.id === domainId);
+  if (!d) throw new Error('Domain nicht gefunden');
+  if (d.dns.state !== 'ok' || d.cert.state !== 'ok') return { ok: false, text: `${d.name}: ${t(d.dns.state === 'ok' ? d.cert.text : d.dns.text)}` };
+  const result = await outside(d.name, false, t);
+  await sql`UPDATE domains SET reached_at = ${result.ok ? new Date() : null} WHERE id = ${d.id} AND project_id = ${projectId}`;
+  return result;
 }

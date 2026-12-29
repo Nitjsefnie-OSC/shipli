@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS domains (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS domains_name ON domains (lower(name));
+-- letzter Test von aussen (src/outside.ts), der geklappt hat; NULL: noch keiner oder der letzte ging schief
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS reached_at timestamptz;
 -- Besitznachweis für eigene Domains: TXT _shipli.<domain> mit diesem Wert, erst dann gibt es ein Zertifikat
 ALTER TABLE users ADD COLUMN IF NOT EXISTS domain_token text NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', '');
 
@@ -254,6 +256,10 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS lang text NOT NULL DEFAULT 'en';
 -- kann sonst nichts, darum im Klartext
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mails boolean NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mail_token text NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', '');
+
+-- Checkliste „Erste Schritte“ auf der Startseite (src/first-steps.ts): Konten von vorher bekommen sie nicht mehr, neue schon
+ALTER TABLE users ADD COLUMN IF NOT EXISTS steps_hidden boolean NOT NULL DEFAULT true;
+ALTER TABLE users ALTER COLUMN steps_hidden SET DEFAULT false;
 
 -- Grenzen, die der Admin beim Freigeben einer Anfrage wählt (Spalten *_limit und max_projects von users); NULL: Standard
 ALTER TABLE invites ADD COLUMN IF NOT EXISTS limits jsonb;

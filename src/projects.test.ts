@@ -156,7 +156,10 @@ async function mailed(run: () => Promise<unknown>): Promise<string[]> {
   process.env.SHIPLI_SMTP_URL = `smtp://127.0.0.1:${(smtp.address() as AddressInfo).port}`;
   try {
     await run();
-    await new Promise((r) => setTimeout(r, 300));
+    // 300 ms nach der letzten Mail; kommt keine, erst nach 1,5 s aufgeben (auf einem ausgelasteten Rechner dauert die erste)
+    for (let seen = 0, last = Date.now(); Date.now() - last < (seen ? 300 : 1500); await new Promise((r) => setTimeout(r, 20))) {
+      if (mails.length !== seen) [seen, last] = [mails.length, Date.now()];
+    }
     return [...mails];
   } finally {
     delete process.env.SHIPLI_SMTP_URL;

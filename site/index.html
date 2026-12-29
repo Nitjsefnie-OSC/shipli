@@ -258,7 +258,7 @@
         <li>Shipli always creates its own cluster. It does not install into one you already have.</li>
         <li>Postgres only. No other databases.</li>
         <li>No preview deployments, billing, CDN or teams.</li>
-        <li>Backups are off until you give Shipli an S3 bucket.</li>
+        <li>Backups are off until you give Shipli a NAS (NFS) or an S3 bucket.</li>
       </ul>
     </div>
   </div>
@@ -268,9 +268,9 @@
   <div class="herotile closing">
     <h2 id="h-inst">Install Shipli on your Proxmox host</h2>
     <ol class="steps">
-      <li>It asks a few questions and creates one VM or three from the Ubuntu 24.04 cloud image.</li>
+      <li>It finds network, storage and free IPs itself, checks your Proxmox hosts, and creates one VM or three from the Ubuntu 24.04 cloud image. The hosts do not need to be in a Proxmox cluster.</li>
       <li>It installs k3s with embedded etcd, kube-vip, Longhorn, cert-manager and zot.</li>
-      <li>It deploys Shipli and prints the URL and the admin's initial password.</li>
+      <li>It deploys Shipli and shows the URL and the admin's initial password. You can close the window in the meantime.</li>
     </ol>
     <div class="cmd">
       <p class="label" id="cmd-label-2">Run as root in the shell of a Proxmox host</p>
@@ -281,7 +281,7 @@
     </div>
     <p class="heroactions">
       <a class="btn" href="https://github.com/lueli11/shipli#install-on-proxmox">Read the install guide</a>
-      <span>Every step is idempotent. If the installer stops, run it again.</span>
+      <span>If the installer stops, <code>shipli status</code> says why, and it continues where it stopped.</span>
     </p>
     <p class="aside">Want to look around first? <a class="inklink" href="https://shipli.jonasleuenberger.com/registrieren">Request an invite</a> on the author's own instance. Requests are approved by hand. It is a homelab, so there is no uptime promise, and accounts can be removed again.</p>
   </div>

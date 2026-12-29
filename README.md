@@ -67,25 +67,30 @@ Run this in the shell of a Proxmox host as root:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lueli11/shipli/main/install/proxmox.sh)"
 ```
 
-It asks a few questions, then:
+**Automatic** finds the network, the storage and free IPs itself and only asks for the Proxmox hosts, the address of your Shipli and your email. **Step by step** asks for every value. Both show you everything before they start. Then the installer:
 
-1. creates **one VM** or **three VMs (HA)** from the Ubuntu 24.04 cloud image. In HA mode each VM goes to a different Proxmox host of your cluster.
-2. installs k3s with embedded etcd, kube-vip, Longhorn, cert-manager and zot.
-3. deploys Shipli and prints the URL and the admin's initial password.
+1. checks the Proxmox hosts, the network and DNS before it creates anything. Every problem comes with what to do about it, and you can change a value without starting over.
+2. creates **one VM** or **three VMs (HA)** from the Ubuntu 24.04 cloud image, and checks DNS, internet, the connection between the VMs and the speed of the disk in there. In HA mode each VM goes to a different Proxmox host.
+3. installs k3s with embedded etcd, kube-vip, Longhorn, cert-manager and zot.
+4. deploys Shipli and shows the URL and the admin's initial password.
 
 You need:
 
 - Proxmox VE 8 or newer
 - 4 cores, 8 GB RAM and 60 GB disk per VM (override with `SHIPLI_VM_CORES`, `SHIPLI_VM_MEMORY`, `SHIPLI_VM_DISK`; below 40 GB Longhorn has no room for the registry)
-- a fast SSD: etcd waits for every single write. The installer measures each VM's disk before it installs k3s (about 5 seconds) and warns if 99 % of the synced writes do not finish within 10 ms. On slow or busy consumer SSDs k3s restarts a few times during the install and builds can stall; there it suggests `SHIPLI_CONCURRENT_BUILDS=1` (set without asking with `SHIPLI_YES=1`)
-- one free static IP per VM, plus two more IPs in the same network: one for the Kubernetes API and one for ingress
+- a fast SSD: etcd waits for every single write. The installer measures each VM's disk before it installs k3s (about 5 seconds) and warns if 99 % of the synced writes do not finish within 10 ms. On slow or busy consumer SSDs k3s restarts a few times during the install and builds can stall; there it sets `SHIPLI_CONCURRENT_BUILDS=1`, so that only one build runs at a time
+- one free static IP per VM, plus two more IPs in the same network: one for the Kubernetes API and one for ingress. The automatic mode picks addresses that do not answer; whether your router hands them out by DHCP is something only you can check
 - a public IPv4 address
 - private addresses for the VMs (10/8, 172.16/12 or 192.168/16): the network policies keep apps away from private networks, not from public node addresses
 - better a VLAN of its own for the VMs. Devices in the same network can reach the cluster's internal network, and during the install the script trusts the SSH host key a new VM shows first
 
-The machine running the installer must reach the VMs over SSH. If your Proxmox hosts cannot reach the VM network (separate VLANs with a firewall), run the same command on any Linux machine that can, with root SSH access to the Proxmox hosts, and name them: `SHIPLI_PVE_HOSTS="pve1 pve2 pve3"`. That also works for Proxmox hosts that are not in a cluster.
+For HA you run the command on **one** of the three Proxmox hosts. They do not have to be in a Proxmox cluster: enter the IPs of the other two, and the installer asks for their root password once and uses an SSH key from then on. If a host does not allow a login with a password, it shows you the one line to run there instead. Storage and bridge need the same name on all three.
 
-Every step is idempotent. If the installer stops, run it again and it continues where it stopped. To skip the questions, set the values as `SHIPLI_*` environment variables (see [`install/shipli.env.example`](install/shipli.env.example)) and add `SHIPLI_YES=1`.
+The machine running the installer must reach the VMs over SSH. If your Proxmox hosts cannot reach the VM network (separate VLANs with a firewall), run the same command on any Linux machine that can, and name the hosts: `SHIPLI_PVE_HOSTS="pve1 pve2 pve3"`.
+
+After the questions it runs by itself: you can close the window. `shipli status` shows how far it is, and at the end the link to your Shipli is in the notes of the VMs in Proxmox and in the shell of the host at the next login.
+
+Every step is idempotent. If the installer stops, run it again: it continues where it stopped, or lets you change the values as long as the installation has never finished (it asks before it deletes the VMs it had created). To skip the questions, set the values as `SHIPLI_*` environment variables (see [`install/shipli.env.example`](install/shipli.env.example)) and add `SHIPLI_YES=1`.
 
 The single-node setup can grow into the HA setup later.
 
@@ -102,6 +107,8 @@ Then point an A record for the Shipli host to your public IP. The certificate fo
 
 | Command | What it does |
 |---|---|
+| `shipli status` | shows how far the installation is, later the address, the login and what is still missing: DNS, port forwarding, certificate, backups |
+| `shipli log` | shows the output of the installation, live while it runs |
 | `shipli update [version]` | rolls out a new release (default: the latest), waits for running builds first. Saves the database and etcd before, goes back to the previous version if the new one does not come up, and tells you when the nodes are out of date |
 | `shipli update-nodes` | updates k3s and the Ubuntu packages, [one node at a time](#update-the-nodes) |
 | `shipli add-node` | grows a single node to three (HA) and moves Longhorn to three replicas |
@@ -159,9 +166,19 @@ Set `SHIPLI_ALERT_URL` in `~/.config/shipli/shipli.env` and run `shipli update`.
 
 ### Backups
 
-Backups are off until you give Shipli an S3 bucket. Set `SHIPLI_BACKUP_TARGET` and `SHIPLI_BACKUP_ENDPOINT` in `~/.config/shipli/shipli.env`, put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)) and run `infra/manifests-sync.sh --apply` from `~/shipli/current`, then `shipli update` so that the interface knows about it. Longhorn then saves all volumes hourly and daily, and the Shipli database is dumped every hour.
+Backups are off until you give Shipli a target: a NAS (NFS) or an S3 bucket. Longhorn then saves all volumes hourly and daily, and the Shipli database is dumped every hour.
 
-Keep a copy of `~/.config/shipli/` somewhere else too. It is not in the bucket, and without `data-key` and `backup-s3` from it you cannot rebuild the cluster.
+**NAS:** share a folder over NFSv4 and give the VM addresses (`SHIPLI_NODES`) read and write access as root (no root squash). NFS has no password and the backups are not encrypted, so allow only these addresses. Then set in `~/.config/shipli/shipli.env`:
+
+```sh
+SHIPLI_BACKUP_TARGET=nfs://10.0.5.10:/volume1/shipli
+```
+
+**S3:** set `SHIPLI_BACKUP_TARGET=s3://<bucket>@<region>/` and `SHIPLI_BACKUP_ENDPOINT`, and put the keys into `backup-s3` next to it (see [`install/shipli.env.example`](install/shipli.env.example)).
+
+Run `shipli update` afterwards, it applies the target and the interface then shows the backups. The backup has to be on another machine than the Proxmox hosts, otherwise it is lost together with them.
+
+Keep a copy of `~/.config/shipli/` somewhere else too. It is not part of the backups, and without `data-key` (and `backup-s3` for S3) from it you cannot rebuild the cluster.
 
 ### Restore
 
@@ -188,16 +205,16 @@ shipli restore shipli-db undo                 # back to the state before
 
 Projects created after that backup disappear from the interface, but their apps stay in the cluster. Delete them with `kubectl` or create the projects again.
 
-**The whole cluster on new VMs.** You need the bucket and your copy of `~/.config/shipli/`.
+**The whole cluster on new VMs.** You need the backups (NAS or bucket) and your copy of `~/.config/shipli/`.
 
-1. Make sure the old VMs are gone or switched off for good: two clusters must not write to the same bucket.
+1. Make sure the old VMs are gone or switched off for good: two clusters must not write to the same backup target.
 2. Put the folder back to `~/.config/shipli/` on the machine that runs the installer. In `shipli.env`, change `SHIPLI_NODES`, `SHIPLI_PVE_HOSTS` and `SHIPLI_VMIDS` if the new VMs get other addresses, hosts or IDs. Leave `data-key`, `backup-s3` and `SHIPLI_BACKUP_*` as they are.
 3. Install the version that was running (`SHIPLI_VERSION` in `shipli.env`). The installer finds the configuration and asks nothing:
    ```sh
    export SHIPLI_VERSION=$(sed -n 's/^SHIPLI_VERSION=//p' ~/.config/shipli/shipli.env)
    bash -c "$(curl -fsSL "https://raw.githubusercontent.com/lueli11/shipli/$SHIPLI_VERSION/install/proxmox.sh")"
    ```
-4. Wait about ten minutes until Longhorn has read the bucket, then restore the database. Take the newest line that says `earlier cluster`; the lines with `this cluster` are the new, empty database:
+4. Wait about ten minutes until Longhorn has read the backups, then restore the database. Take the newest line that says `earlier cluster`; the lines with `this cluster` are the new, empty database:
    ```sh
    shipli restore shipli-db
    shipli restore shipli-db <time>

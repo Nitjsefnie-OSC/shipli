@@ -31,6 +31,9 @@ COPY --from=build /app/scripts/restore.ts ./scripts/restore.ts
 COPY --from=build /app/src ./src
 COPY --from=build /app/node_modules/bcryptjs ./node_modules/bcryptjs
 COPY --from=build /app/node_modules/nodemailer ./node_modules/nodemailer
+# steht in der Fusszeile (src/version.ts); am Schluss, damit eine neue Version keine Schicht davor neu baut
+ARG SHIPLI_BUILD= SHIPLI_BUILD_REPO=
+ENV SHIPLI_BUILD=$SHIPLI_BUILD SHIPLI_BUILD_REPO=$SHIPLI_BUILD_REPO
 USER node
 EXPOSE 3000
 CMD ["sh", "-c", "node scripts/db-init.ts && exec node server.js"]
