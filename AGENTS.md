@@ -1,3 +1,24 @@
+# Shipli
+
+A self-hosted Vercel: Next.js and Postgres, deploys GitHub repos into a k3s cluster. Strangers run their code on it, so the walls between users matter more than anything else. How it fits together: [README](README.md#how-it-works). Rules for pull requests: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+| Folder | What is in it |
+|---|---|
+| `app/` | pages, routes, all server actions in `app/actions.ts`; thin, the logic belongs in `src/` |
+| `src/` | the logic, each `*.test.ts` next to its file |
+| `db/schema.sql` | the whole schema, runs on every start |
+| `scripts/` | command line, jobs in the cluster, tests that need Docker or a build |
+| `deploy/`, `infra/`, `install/` | manifests, cluster scripts, Proxmox installer |
+| `site/` | landing page, separate from the app |
+
+- Every query on user data filters by `user_id`. Every action starts with `requireUser()`.
+- German texts in the code are the keys, English is in `src/en.ts`.
+- Node 24 runs the TypeScript directly: imports with `.ts`, no enums, no parameter properties.
+- Never run `deploy/release.sh`, `infra/*.sh`, `install/*.sh` or `kubectl` unless you were asked to. They act on real servers.
+- Before you finish: `npx tsc --noEmit`, `npm test`, and `npm run test:pages` if you touched `app/`.
+
+Guides for common work, read the one that fits: [run-locally](.claude/skills/run-locally/SKILL.md), [add-feature](.claude/skills/add-feature/SKILL.md), [write-test](.claude/skills/write-test/SKILL.md), [review-pr](.claude/skills/review-pr/SKILL.md).
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
