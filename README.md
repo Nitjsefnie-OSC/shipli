@@ -277,7 +277,7 @@ Needs Docker, k3d and Node 24.
 ```sh
 k3d registry create shipli-registry --port 127.0.0.1:5111 --image ghcr.io/project-zot/zot:v2.1.22
 k3d cluster create shipli --registry-use k3d-shipli-registry:5111 -p "8080:80@loadbalancer"
-docker run -d --name shipli-dev-db -p 127.0.0.1:5433:5432 -e POSTGRES_USER=shipli -e POSTGRES_PASSWORD=shipli -e POSTGRES_DB=shipli postgres:17-alpine
+docker run -d --name shipli-dev-db -p 127.0.0.1:5433:5432 -e POSTGRES_USER=shipli -e POSTGRES_PASSWORD=shipli -e POSTGRES_DB=shipli postgres:18-alpine
 printf 'DATABASE_URL=postgres://shipli:shipli@127.0.0.1:5433/shipli\nSHIPLI_HTTP_PORT=8080\n' > .env.local
 npm install
 npm run db:init

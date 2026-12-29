@@ -23,10 +23,11 @@ Deploying an app needs a cluster on top. [Development](README.md#development) in
 
 ```sh
 npx tsc --noEmit
-npm test
+npm test             # updates the schema of the test database first
+npm run test:pages   # builds, then opens every page with and without a login
 ```
 
-The same runs on every pull request, and the image is built, started and updated from the last release (`scripts/image-test.sh <image>`). A pull request can only be merged once the `test` check is green. New logic needs a test; look at the `*.test.ts` file next to the code.
+The same runs on every pull request, and the image is built, started and updated from the last release (`scripts/image-test.sh <image>`). A pull request can only be merged once the `test` check is green. New logic needs a test; look at the `*.test.ts` file next to the code. `src/access.test.ts` checks who may do what, and tells you when a new action or function is missing there.
 
 - **Texts:** the German text in the code is the key, the English one goes into `src/en.ts`. `src/i18n.test.ts` tells you what is missing. If you do not speak German, write the English text and say so in the PR, and I will add the German one.
 - **Comments:** most are German. English is fine for new ones.
@@ -46,7 +47,7 @@ Every release is first published as a test version and installed on real Proxmox
 
 ## AI tools
 
-They are welcome; parts of Shipli were written with Claude Code. You are responsible for what you submit: read it, run it, and be able to explain it. PRs that nobody has tried out get closed.
+They are welcome; parts of Shipli were written with Claude Code. [AGENTS.md](AGENTS.md) and the guides in [`.claude/skills`](.claude/skills) tell an agent how this repo works: starting it locally, adding a feature, writing a test, reviewing a change. They read well without an agent too. You are responsible for what you submit: read it, run it, and be able to explain it. PRs that nobody has tried out get closed.
 
 ## License
 
