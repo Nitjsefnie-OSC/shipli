@@ -79,6 +79,17 @@ test('release.sh: Passwort für zot nie in den Argumenten eines Programms', (t) 
 });
 
 // haben die Server nicht dieselbe Einstellung, startet k3s auf der neuen Node nicht
+test('k3s-node.sh: scheitert nur der erste Start, wartet es auf den nächsten Versuch von systemd', (t) => {
+  // die Node führt das Skript mit den Attrappen aus; is-active klappt erst beim zweiten Mal
+  const join = (unit: string) => run(t, 'infra/k3s-node.sh', { 'shipli.env': example }, {
+    ssh: 'case "$*" in *"bash -s"*) bash -s;; *) cat >/dev/null;; esac',
+    sudo: 'case "$1" in INSTALL*) cat >/dev/null; exit 1;; esac', curl: '', sleep: '',
+    systemctl: `case "$*" in "cat k3s") ${unit};; "is-active -q k3s") [ -e "$0.versucht" ] || { touch "$0.versucht"; exit 3; };; *) exit 1;; esac`,
+  }, ['10.0.80.12', 'join']).out;
+  assert.match(join('true'), /tries again by itself[\s\S]*k3s installed on 10\.0\.80\.12/);
+  assert.doesNotMatch(join('false'), /k3s installed/, 'gar nicht installiert: gleich melden');
+});
+
 test('k3s-node.sh: neuer Cluster verschlüsselt Secrets, eine Node übernimmt die Einstellung der ersten', (t) => {
   const config = (mode: string, first: string) => run(t, 'infra/k3s-node.sh', { 'shipli.env': example }, {
     ssh: `case "$*" in *encryption-config.json*) echo ${first};; *config.yaml*) sed 's/^/config /' >> "$(dirname "$0")/../calls";; *) cat >/dev/null;; esac`,
@@ -232,7 +243,8 @@ SHIPLI_ADMIN_EMAIL=ich@example.com\nSHIPLI_PUBLIC_IP=203.0.113.7\nSHIPLI_DOMAIN=
 
 test('Installer im Hintergrund: scheitert er, stehen Schritt, Grund und der nächste Befehl da', { skip: !bash5 }, (t) => {
   const stubs = { ...proxmox(), qm: 'exit 1' };
-  stubs.bash = stubs.bash.replace('*pvesm*)', '*"qm create"*) echo "storage kaputt" >&2; exit 1;;\n  *pvesm*)');
+  // sleep steht für die VM: sie läuft weiter und darf die Sperre des Installers nicht behalten
+  stubs.bash = stubs.bash.replace('*pvesm*)', '*"qm create"*) sleep 20 >/dev/null 2>&1 & echo "storage kaputt" >&2; exit 1;;\n  *pvesm*)');
   const { out, status, read } = install(t, stubs, [], { SHIPLI_YES: '1' }, saved);
   assert.match(out, /You can close this window/);
   assert.match(out, /✖ Stopped at: 1 of 4: virtual machines/);
