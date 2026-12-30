@@ -155,6 +155,13 @@ test('Installer: Adressen müssen privat, frei, verschieden und im Netz des Gate
   assert.match(lib('address_ok 10.0.80.08'), /not an IPv4/, 'führende Null: bash rechnete oktal');
   assert.match(lib('nodes=(10.0.80.20); check_ips 10.0.80.20'), /used twice/);
   assert.match(lib('new_address_ok 10.0.80.12'), /used twice/);
+  // vorgegeben über die Umgebung: der eigene Wert ist nicht „schon vergeben“, der einer anderen Adresse schon
+  const preset = (api: string, ingress: string) => lib(`SHIPLI_YES=1 SHIPLI_API_VIP=${api} SHIPLI_INGRESS_IP=${ingress}
+for v in SHIPLI_API_VIP SHIPLI_INGRESS_IP; do ask $v Frage "$(free_ip)" "" new_address_ok; done; echo "$SHIPLI_API_VIP $SHIPLI_INGRESS_IP"`);
+  assert.equal(preset('10.0.80.30', '10.0.80.31'), '10.0.80.30 10.0.80.31');
+  assert.equal(lib(`nodes=(10.0.80.14); SHIPLI_YES=1 SHIPLI_API_VIP= SHIPLI_INGRESS_IP=10.0.80.15; ask SHIPLI_API_VIP Frage "$(free_ip)" "" new_address_ok; echo $SHIPLI_API_VIP`), '10.0.80.16');
+  assert.match(preset('10.0.80.30', '10.0.80.30'), /SHIPLI_API_VIP: 10\.0\.80\.30 is used twice/);
+  assert.match(preset('10.0.80.12', '10.0.80.31'), /used twice/);
   const net = 'SHIPLI_GATEWAY=192.168.4.1 SHIPLI_PREFIX=23;';
   assert.equal(lib(`${net} address_ok 192.168.5.200; echo gut`), 'gut');
   assert.match(lib(`${net} address_ok 192.168.6.10`), /not in the network/);

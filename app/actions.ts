@@ -20,6 +20,7 @@ import { notFound } from 'next/navigation';
 import { errorText } from './error-text.ts';
 import { parseEnvFile } from '../src/env-file.ts';
 import { requireUser, sessionToken, setSessionCookie, takeSessionCookie } from './session.ts';
+import { hideUpdate } from './update-cookie.ts';
 
 const field = (form: FormData, name: string) => String(form.get(name) ?? '');
 const appUrl = () => process.env.SHIPLI_APP_URL ?? 'http://localhost:3000';
@@ -48,6 +49,13 @@ export async function loginAction(form: FormData) {
 export async function setLangAction(form: FormData) {
   const lang = field(form, 'lang');
   (await cookies()).set('lang', isLang(lang) ? lang : 'en', { path: '/', maxAge: 365 * 24 * 3600, sameSite: 'lax' });
+}
+
+export async function hideUpdateAction(form: FormData) {
+  const admin = await requireUser();
+  if (!admin.is_admin) notFound();
+  const tag = field(form, 'tag');
+  if (/^v[\w.-]{1,40}$/.test(tag)) await hideUpdate(tag);
 }
 
 export async function logoutAction() {

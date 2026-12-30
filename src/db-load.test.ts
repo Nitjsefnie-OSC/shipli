@@ -141,7 +141,8 @@ test('Einspielen: volle Datenbank nur mit Bestätigung, dann ganz ersetzt', real
   assert.match(reason(refused), /nicht leer/);
   await unchanged();
   assert.equal((await load(dump(table), { replace: true })).ok, true);
-  assert.deepEqual((await db`SELECT tablename AS t FROM pg_tables WHERE tableowner = ${name}`).map((r) => r.t), ['x']);
+  // ohne temporäre Tabellen: die des Einspielers räumt Postgres erst weg, wenn dessen Sitzung ganz zu ist
+  assert.deepEqual((await db`SELECT tablename AS t FROM pg_tables WHERE tableowner = ${name} AND schemaname !~ '^pg_temp'`).map((r) => r.t), ['x']);
   assert.equal((await db`SELECT 1 FROM pg_namespace WHERE nspname = 'zwei'`).length, 0);
 });
 
