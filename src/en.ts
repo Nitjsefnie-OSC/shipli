@@ -869,6 +869,12 @@ export const EN: Record<string, string> = {
   'Einschalten': 'Turn on',
 
   '{0} ist da': '{0} is out',
+  'Neue Version': 'New version',
+  'Shipli {0} ist da': 'Shipli {0} is out',
+  '(du hast {0})': '(you have {0})',
+  'Was ist neu?': 'What is new?',
+  'Auf dem Rechner ausführen, auf dem du Shipli installiert hast. Es sichert zuerst die Datenbank und geht zurück, wenn die neue Version nicht startet.':
+    'Run this on the machine where you installed Shipli. It saves the database first and goes back if the new version does not start.',
   '(auf dem Server „shipli update“ ausführen)': '(run “shipli update” on the server)',
 
   // Schritte im Build-Log

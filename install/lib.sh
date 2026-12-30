@@ -42,6 +42,7 @@ menu() {
 ask() {
   local var=$1 q=$2 opt=${4:-} check=${5:-} old=old_$1 v=${!1:-} def why
   def=${!old:-${3:-}}
+  printf -v "$var" %s ""   # solange er geprüft wird, gilt der eigene Wert aus der Umgebung nicht als vergeben (taken)
   if [ -n "${auto:-}" ] && [ -z "$v" ]; then
     if [ -z "$def" ] && [ "$opt" = optional ]; then return; fi
     if [ -n "$def" ] && { [ -z "$check" ] || "$check" "$def" >/dev/null; }; then v=$def; fi
