@@ -319,6 +319,44 @@ test('Ordner: Backup hängt danach am Projekt, der bisherige Stand bleibt sieben
   assert.equal((await listBackups(s.user.id, s.id, 'folder')).some((b) => b.kept), false);
 });
 
+for (const kind of ['folder', 'database'] as const) {
+  const pvc = kind === 'folder' ? 'blog-data' : 'blog-db-1';
+  const later = new Date(Date.now() + 8 * 24 * 3600_000);
+
+  test(`${kind}: läuft die Frist während des Zurücktauschens ab, bleibt das Volume bis zum Schluss`, { skip }, async () => {
+    const s = await setup(kind);
+    const data = content.get(s.v);
+    await startRestore(s.user, s.id, kind, s.backup, 'blog');
+    assert.equal((await run(s, kind)).status, 'done');
+    await startRestore(s.user, s.id, kind, s.v, 'blog');
+    const r = await run(s, kind, async () => {
+      if ((await activeJobs()).some((j) => j.project_id === s.id)) await expireKept(k, later);
+    });
+    assert.equal(r.status, 'done', r.error ?? '');
+    assert.equal(mountedContent(s.ns, pvc), data);
+    assert.equal(appRunning(s.ns), 1);
+    // danach ist es wieder das normale Volume des Projekts und läuft nicht mehr ab
+    await expireKept(k, later);
+    tick();
+    assert.equal(mountedContent(s.ns, pvc), data);
+  });
+
+  test(`${kind}: fehlt das aufbewahrte Volume beim Zurücktauschen, kommt der bisherige Stand zurück`, { skip }, async () => {
+    const s = await setup(kind);
+    await startRestore(s.user, s.id, kind, s.backup, 'blog');
+    await run(s, kind);
+    const data = mountedContent(s.ns, pvc);
+    await startRestore(s.user, s.id, kind, s.v, 'blog');
+    const r = await run(s, kind, (step) => { if (step === 'pruefen') drop('persistentvolumes', get('persistentvolumes', s.v)!); });
+    assert.equal(r.status, 'failed');
+    assert.match(r.error!, /gibt es nicht mehr/);
+    assert.equal(mountedContent(s.ns, pvc), data);
+    assert.equal(appRunning(s.ns), 1);
+    // das Projekt ist wieder frei
+    await (await import('./restore-lock.ts')).refuseRestoring(sql, s.user.id, s.id);
+  });
+}
+
 for (const replicas of [1, 2]) {
   test(`Datenbank mit ${replicas} Instanz(en): neuer Cluster auf dem Volume aus dem Backup`, { skip }, async () => {
     const s = await setup('database', replicas);

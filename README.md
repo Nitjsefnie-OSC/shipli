@@ -182,7 +182,7 @@ Keep a copy of `~/.config/shipli/` somewhere else too. It is not part of the bac
 
 ### Restore
 
-All times are UTC. A restore never overwrites a volume: Shipli loads the backup into a new one, stops the app, swaps the two and starts the app again. If that fails, the previous volume goes back. After a success it stays for seven days and can be swapped back the same way.
+All times are UTC. A restore never overwrites a volume: Shipli loads the backup into a new one, stops the app, swaps the two and starts the app again. If that fails, the previous volume goes back. After a success it stays for seven days and can be swapped back the same way. If the project or the account is deleted in the meantime, that volume is still removed only after the seven days.
 
 **One project.** The owner does it in the project under "Storage" or "Database": choose a backup, type the project name. Everything written since that backup is gone afterwards. The admin can do the same:
 
